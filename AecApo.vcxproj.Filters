@@ -37,6 +37,9 @@
     <ClInclude Include="src\SampleConverterSIMD.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="src\VoiceEnhancer.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <None Include="src\AecApo.png">
@@ -54,6 +57,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="src\SampleConverterSIMD.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="src\VoiceEnhancer.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>

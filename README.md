@@ -2,7 +2,7 @@
 
 I kicked off this project because I wanted hands-free gaming and chat without living in my earphones.
 
-Aec3Apo is a Windows Audio Processing Object (APO) for capture endpoints (microphones). It applies acoustic echo cancellation using SpeexDSP and noise suppression using RNNoise. The APO outputs mono audio.
+Aec3Apo is a Windows Audio Processing Object (APO) for capture endpoints (microphones). It applies acoustic echo cancellation using SpeexDSP, noise suppression using RNNoise, and low-latency voice enhancement. The APO outputs mono audio.
 
 Prereqs
 - Visual Studio 2026 (v18) with Desktop development with C++.
@@ -31,8 +31,10 @@ Notes
 - SpeexDSP handles AEC; RNNoise denoising runs at 48 kHz with resampling when needed.
 - Output is mono; input supports up to 16 channels.
 
-AEC and RNNoise tuning
-- The realtime pipeline is capture frame assembly, Speex echo cancellation, then RNNoise denoise. RNNoise VAD is used only for diagnostics and grace tracking; it does not gate or attenuate speech.
+Audio pipeline and tuning
+- The realtime pipeline is capture frame assembly, Speex echo cancellation, RNNoise denoise, then voice enhancement. RNNoise VAD is used only for diagnostics and grace tracking; it does not gate or attenuate speech.
+- The default voice profile removes rumble below 70 Hz, adds 1.8 dB of body at 170 Hz and 0.8 dB of presence at 2.4 kHz, then applies gentle 2:1 compression with a 0.98 soft ceiling.
+- Voice enhancement is causal and allocation-free, so it adds no algorithmic latency. Windows RAW mode bypasses this stage.
 - Render loopback is assembled into timestamped 10 ms mono frames. Capture is assembled the same way, so AEC reference lookup is based on the QPC for the actual capture frame.
 - Speex preprocess denoise is disabled by default. RNNoise owns noise suppression, which avoids stacked suppressors causing cutoff, pumping, or extra speech damage.
 - AEC delay starts at 20 ms and updates from matched energetic render/capture frames. The estimate is clamped to 0 to 250 ms and smoothed before it is used for the next render reference lookup.

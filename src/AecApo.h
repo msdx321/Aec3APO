@@ -20,6 +20,7 @@
 #include <atomic>
 
 #include "SampleFifo.h"
+#include "VoiceEnhancer.h"
 #include <memory>
 
 _Analysis_mode_(_Analysis_code_type_user_driver_)
@@ -240,6 +241,7 @@ private:
     int m_rnnoiseVadGraceSamplesRemaining = 0;
     std::vector<float> m_rnnoiseInputScratch;
     std::vector<float> m_rnnoiseOutputScratch;
+    VoiceEnhancer m_voiceEnhancer;
 
     std::vector<float> m_renderReferenceRing;
     std::vector<UINT64> m_renderReferenceQpc;

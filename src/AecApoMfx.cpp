@@ -524,6 +524,7 @@ void CAecApoMFX::ProcessCaptureFrame(const float *frameData, UINT64 captureFrame
     std::copy_n(frameData, m_frameSize, m_captureFrameScratch.data());
     ProcessSpeexFrame(m_captureFrameScratch, captureFrameQpc);
     ProcessRnnoiseFrame(m_captureFrameScratch);
+    m_voiceEnhancer.Process(m_captureFrameScratch.data(), m_frameSize);
     m_outputFifo.Push(m_captureFrameScratch.data(), m_frameSize);
 }
 
@@ -1260,6 +1261,9 @@ STDMETHODIMP CAecApoMFX::LockForProcess(UINT32 u32NumInputConnections,
     InitializeSpeexProcessors();
     InitializeRenderReferenceProcessors();
     InitializeRnnoiseProcessors();
+    m_voiceEnhancer.Initialize(
+        m_sampleRateHz,
+        m_audioSignalProcessingMode != AUDIO_SIGNALPROCESSINGMODE_RAW);
 
     hr = CBaseAudioProcessingObject::LockForProcess(u32NumInputConnections,
                                                     ppInputConnections, u32NumOutputConnections, ppOutputConnections);
