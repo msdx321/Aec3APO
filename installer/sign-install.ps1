@@ -200,7 +200,7 @@ $catPath = Join-Path $DriverDir "aec3apo.cat"
 if (Test-Path -LiteralPath $catPath) {
     Remove-Item -LiteralPath $catPath -Force
 }
-Invoke-NativeCommand -FilePath $inf2cat -ArgumentList @("/driver:$DriverDir", "/os:$Inf2CatOs")
+Invoke-NativeCommand -FilePath $inf2cat -ArgumentList @("/driver:$DriverDir", "/os:$Inf2CatOs", "/uselocaltime")
 
 Assert-PathExists -Path $catPath -Message "Catalog not generated: $catPath"
 
