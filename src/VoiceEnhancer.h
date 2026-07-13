@@ -32,9 +32,17 @@ private:
         float m_z2 = 0.0f;
     };
 
+    float ProcessDeEsser(float sample) noexcept;
+
     Biquad m_highPass;
     Biquad m_bodyEqualizer;
     Biquad m_presenceEqualizer;
+    float m_deEsserLowPassState = 0.0f;
+    float m_deEsserEnvelope = 0.0f;
+    float m_deEsserLowPassCoefficient = 0.0f;
+    float m_deEsserHighBandScale = 0.0f;
+    float m_deEsserAttackCoefficient = 0.0f;
+    float m_deEsserReleaseCoefficient = 0.0f;
     float m_compressorEnvelope = 0.0f;
     float m_compressorAttackCoefficient = 0.0f;
     float m_compressorReleaseCoefficient = 0.0f;

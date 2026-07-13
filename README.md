@@ -33,7 +33,7 @@ Notes
 
 Audio pipeline and tuning
 - The realtime pipeline is capture frame assembly, Speex echo cancellation, RNNoise denoise, then voice enhancement. RNNoise VAD is used only for diagnostics and grace tracking; it does not gate or attenuate speech.
-- The default voice profile removes rumble below 70 Hz, adds 1.8 dB of body at 170 Hz and 0.8 dB of presence at 2.4 kHz, then applies gentle 2:1 compression with a 0.98 soft ceiling.
+- The default voice profile removes rumble below 70 Hz, adds 1.8 dB of body at 170 Hz and 0.8 dB of presence at 2.4 kHz, smooths sibilance at 16 kHz and higher with at most 3 dB of high-band attenuation, then applies gentle 2:1 compression with a 0.98 soft ceiling.
 - Voice enhancement is causal and allocation-free, so it adds no algorithmic latency. Windows RAW mode bypasses this stage.
 - Render loopback is assembled into timestamped 10 ms mono frames. Capture is assembled the same way, so AEC reference lookup is based on the QPC for the actual capture frame.
 - Speex preprocess denoise is disabled by default. RNNoise owns noise suppression, which avoids stacked suppressors causing cutoff, pumping, or extra speech damage.

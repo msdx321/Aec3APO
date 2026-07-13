@@ -20,6 +20,13 @@ namespace
     constexpr float kPresenceFrequencyHz = 2400.0f;
     constexpr float kPresenceQ = 0.9f;
     constexpr float kPresenceGainDb = 0.8f;
+    constexpr float kDeEsserFrequencyHz = 4500.0f;
+    constexpr float kDeEsserMaximumSampleRateFraction = 0.35f;
+    constexpr int kDeEsserMinimumSampleRateHz = 16000;
+    constexpr float kDeEsserThreshold = 0.06309573f; // -24 dBFS
+    constexpr float kDeEsserAttackMs = 1.5f;
+    constexpr float kDeEsserReleaseMs = 70.0f;
+    constexpr float kDeEsserMinimumGain = 0.70794576f; // -3 dB
     constexpr float kCompressorThreshold = 0.12589254f; // -18 dBFS
     constexpr float kCompressorAttackMs = 8.0f;
     constexpr float kCompressorReleaseMs = 120.0f;
@@ -37,6 +44,11 @@ namespace
     float TimeConstantCoefficient(float milliseconds, float sampleRateHz) noexcept
     {
         return std::exp(-1000.0f / (milliseconds * sampleRateHz));
+    }
+
+    float OnePoleLowPassCoefficient(float frequencyHz, float sampleRateHz) noexcept
+    {
+        return std::exp((-2.0f * kPi * frequencyHz) / sampleRateHz);
     }
 
     void FlushSmallState(float &state) noexcept
@@ -118,9 +130,39 @@ void VoiceEnhancer::Biquad::FlushDenormals() noexcept
     FlushSmallState(m_z2);
 }
 
+float VoiceEnhancer::ProcessDeEsser(float sample) noexcept
+{
+    if (m_deEsserHighBandScale == 0.0f)
+    {
+        return sample;
+    }
+
+    m_deEsserLowPassState =
+        ((1.0f - m_deEsserLowPassCoefficient) * sample) +
+        (m_deEsserLowPassCoefficient * m_deEsserLowPassState);
+    const float highBand =
+        (sample - m_deEsserLowPassState) * m_deEsserHighBandScale;
+    const float detector = std::fabs(highBand);
+    const float envelopeCoefficient = detector > m_deEsserEnvelope
+                                          ? m_deEsserAttackCoefficient
+                                          : m_deEsserReleaseCoefficient;
+    m_deEsserEnvelope =
+        (envelopeCoefficient * m_deEsserEnvelope) + ((1.0f - envelopeCoefficient) * detector);
+
+    const float deEsserGain = m_deEsserEnvelope > kDeEsserThreshold
+                                  ? (std::max)(
+                                        kDeEsserMinimumGain,
+                                        std::sqrt(kDeEsserThreshold / m_deEsserEnvelope))
+                                  : 1.0f;
+    return sample + (highBand * (deEsserGain - 1.0f));
+}
+
 void VoiceEnhancer::Initialize(int sampleRateHz, bool enabled) noexcept
 {
     m_enabled = false;
+    m_deEsserLowPassState = 0.0f;
+    m_deEsserEnvelope = 0.0f;
+    m_deEsserHighBandScale = 0.0f;
     m_compressorEnvelope = 0.0f;
     m_highPass.Reset();
     m_bodyEqualizer.Reset();
@@ -135,6 +177,16 @@ void VoiceEnhancer::Initialize(int sampleRateHz, bool enabled) noexcept
     m_highPass.ConfigureHighPass(sampleRate, kHighPassFrequencyHz, kHighPassQ);
     m_bodyEqualizer.ConfigurePeaking(sampleRate, kBodyFrequencyHz, kBodyQ, kBodyGainDb);
     m_presenceEqualizer.ConfigurePeaking(sampleRate, kPresenceFrequencyHz, kPresenceQ, kPresenceGainDb);
+    const float deEsserFrequency =
+        (std::min)(kDeEsserFrequencyHz, sampleRate * kDeEsserMaximumSampleRateFraction);
+    m_deEsserLowPassCoefficient = OnePoleLowPassCoefficient(deEsserFrequency, sampleRate);
+    if (sampleRateHz >= kDeEsserMinimumSampleRateHz)
+    {
+        m_deEsserHighBandScale =
+            (1.0f + m_deEsserLowPassCoefficient) / (2.0f * m_deEsserLowPassCoefficient);
+    }
+    m_deEsserAttackCoefficient = TimeConstantCoefficient(kDeEsserAttackMs, sampleRate);
+    m_deEsserReleaseCoefficient = TimeConstantCoefficient(kDeEsserReleaseMs, sampleRate);
     m_compressorAttackCoefficient = TimeConstantCoefficient(kCompressorAttackMs, sampleRate);
     m_compressorReleaseCoefficient = TimeConstantCoefficient(kCompressorReleaseMs, sampleRate);
     m_makeupGain = DecibelsToLinear(kMakeupGainDb);
@@ -157,6 +209,7 @@ void VoiceEnhancer::Process(float *samples, size_t sampleCount) noexcept
         sample = m_highPass.Process(sample);
         sample = m_bodyEqualizer.Process(sample);
         sample = m_presenceEqualizer.Process(sample);
+        sample = ProcessDeEsser(sample);
 
         const float detector = std::fabs(sample);
         const float envelopeCoefficient = detector > m_compressorEnvelope
@@ -176,5 +229,7 @@ void VoiceEnhancer::Process(float *samples, size_t sampleCount) noexcept
     m_highPass.FlushDenormals();
     m_bodyEqualizer.FlushDenormals();
     m_presenceEqualizer.FlushDenormals();
+    FlushSmallState(m_deEsserLowPassState);
+    FlushSmallState(m_deEsserEnvelope);
     FlushSmallState(m_compressorEnvelope);
 }
