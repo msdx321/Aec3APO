@@ -22,9 +22,10 @@ Build (x64)
 
 Install (testing)
 - Run PowerShell as Administrator.
-- `installer\sign-install.ps1` copies the built DLL, signs the catalog, and installs the driver.
+- `installer\sign-install.ps1` copies the built DLL, signs the catalog, installs the driver, and attaches the APO to a microphone. It also removes driver packages and effect pack devices left by earlier installs.
+- Windows does not offer a self-signed effect pack under Audio enhancements, so the script sets the APO as the capture endpoint's mode effect (`PKEY_FX_ModeEffectClsid`) through `installer\AecEndpointFx.cpp`. It targets the default communications microphone; pass `-EndpointId` to pick another. `AecEndpointFx list` shows capture endpoint ids and their current mode effect. The script will not replace a mode effect that belongs to another APO.
 - If `-PfxPath` is omitted, `installer\sign-install.ps1` creates a self-signed test cert, exports it to `installer\aec3apo_test.pfx`, and trusts it for the current user.
-- You can also install manually: `pnputil /add-driver installer\aec3apo_component.inf /install`.
+- `installer\uninstall.ps1` detaches the APO from every capture endpoint and removes the packages, devices, and registration.
 
 Notes
 - The APO registers as an Effect Pack targeting capture endpoints (microphones).
@@ -32,11 +33,17 @@ Notes
 - Output is mono; input supports up to 16 channels.
 
 Audio pipeline and tuning
-- The realtime pipeline is capture frame assembly, Speex echo cancellation, RNNoise denoise, then voice enhancement. RNNoise VAD is used only for diagnostics and grace tracking; it does not gate or attenuate speech.
+- The realtime pipeline is capture frame assembly, Speex echo cancellation, RNNoise denoise, then voice enhancement. RNNoise's VAD output is ignored; it does not gate or attenuate speech.
 - The default voice profile removes rumble below 70 Hz, adds 1.8 dB of body at 170 Hz and 0.8 dB of presence at 2.4 kHz, smooths sibilance at 16 kHz and higher with at most 3 dB of high-band attenuation, then applies gentle 2:1 compression with a 0.98 soft ceiling.
 - Voice enhancement is causal and allocation-free, so it adds no algorithmic latency. Windows RAW mode bypasses this stage.
 - Render loopback is assembled into timestamped 10 ms mono frames. Capture is assembled the same way, so AEC reference lookup is based on the QPC for the actual capture frame.
 - Speex preprocess denoise is disabled by default. RNNoise owns noise suppression, which avoids stacked suppressors causing cutoff, pumping, or extra speech damage.
-- AEC delay starts at 20 ms and updates from matched energetic render/capture frames. The estimate is clamped to 0 to 250 ms and smoothed before it is used for the next render reference lookup.
-- Useful internal counters are `m_captureFramesProcessed`, `m_renderFramesPublished`, `m_aecFramesProcessed`, `m_aecFramesBypassedNoReference`, `m_aecFramesBypassedBadReference`, `m_rnnoiseFramesProcessed`, `m_lastReferenceDeltaQpc`, and `m_estimatedEchoDelayQpc`.
-- If `m_aecFramesBypassedNoReference` grows, the APO is not receiving render loopback reference frames. If `m_aecFramesBypassedBadReference` grows, render frames exist but are outside the delay window or were being written concurrently. If `m_aecFramesProcessed` is low while render and capture counters are high, focus on timestamp alignment and loopback registration before changing denoise settings.
+- Each capture frame is paired with the render frame that starts within one frame (10 ms) after it. Speex models echo as a causal filter of the reference, so the reference must never lag the echo; this small lead uses a little of the 300 ms adaptive filter tail, which then absorbs the actual acoustic and device delay (about 0 to 250 ms). If no render frame is within 120 ms of that target, the capture frame skips AEC.
+- When the render endpoint runs at a different rate, the reference is resampled at Speex's default quality and its timestamps are corrected for the resampler latency. The higher-latency maximum quality resampler is kept for the voice path only.
+
+Smoke test
+- `tests\smoke\run-smoke.ps1` builds a small harness, loads the built `AecApo.dll` through `DllGetClassObject`, and drives the APO with Windows TTS speech as far-end loopback plus a simulated room echo on the capture side. It needs no admin rights and no driver install.
+- Each echo scenario reports ERLE (echo energy in vs. out after a 4 s warmup) and is compared with a control run that gets no render reference, so the AEC contribution is separated from RNNoise and the voice enhancer. Scenarios cover 0 to 200 ms echo delays, render and capture periods out of phase, RAW mode, 3 ms engine periods, a 16 kHz mic with a 48 kHz render endpoint, near-end only, and double talk.
+- The script exits nonzero if any reference scenario beats its control by less than 10 dB or near-end speech loses more than 6 dB. Processed audio is written to `build\smoke` for listening.
+- Pass `-Configuration Debug` to test the Debug build.
+- `tests\smoke\LiveAecCheck.cpp` checks the installed APO with real hardware: it plays the far-end speech on the default communications speaker while recording the default communications microphone, once in Communications mode (Windows feeds the loopback to the AEC) and once in Default mode, and reports the echo level of each. Run it after `run-smoke.ps1` has generated `build\smoke\far-speech.wav`; it plays audio out loud. While it runs, `tasklist /m AecApo.dll` from an elevated prompt should list `audiodg.exe`.
