@@ -21,7 +21,6 @@
 #include <array>
 #include <cmath>
 #include <limits>
-#include <numeric>
 
 #include "AecApo.h"
 #include "SampleConverter.h"
@@ -47,28 +46,21 @@ namespace
     constexpr int kFilterTailMultiplier = 30;  // 300ms tail (30 * 10ms frames)
     constexpr int kFrameDurationDivisor = 100; // 10ms frames (sampleRate / 100)
     constexpr int kRnnoiseSampleRateHz = 48000;
-    constexpr float kRnnoiseVadThreshold = 0.6f;
-    constexpr int kRnnoiseVadGraceMs = 200;
     constexpr float kRnnoisePcmScale = 32768.0f;
     constexpr float kRnnoisePcmInvScale = 1.0f / 32768.0f;
     constexpr size_t kMaxRealtimeScratchSamples = 48000;
     constexpr size_t kRenderReferenceFrameSlots = 256; // 2.56 seconds at 10ms/frame
-    constexpr int kInitialEchoDelayMs = 20;
-    constexpr int kMinEchoDelayMs = 0;
-    constexpr int kMaxEchoDelayMs = 250;
     constexpr int kRenderReferenceToleranceMs = 120;
-    constexpr int kDelayUpdateSmoothingShift = 3;
-    constexpr float kDelayEstimatorEnergyFloor = 1.0e-5f;
+    // The voice path resamples at maximum quality. The echo reference only needs to be good
+    // enough for the adaptive filter, and the default quality's shorter filter keeps its
+    // latency (2 ms instead of 8 ms for 48 -> 16 kHz) from making short echo paths non-causal.
+    constexpr int kVoiceResamplerQuality = SPEEX_RESAMPLER_QUALITY_MAX;
+    constexpr int kRenderReferenceResamplerQuality = SPEEX_RESAMPLER_QUALITY_DEFAULT;
     const GUID kAecEffects[] = {AUDIO_EFFECT_TYPE_ACOUSTIC_ECHO_CANCELLATION};
 
     static float SampleRateDeltaHz(float requestedRateHz, int supportedRateHz)
     {
         return std::fabs(requestedRateHz - static_cast<float>(supportedRateHz));
-    }
-
-    static int RnnoiseVadGraceSamples()
-    {
-        return (kRnnoiseSampleRateHz * kRnnoiseVadGraceMs) / 1000;
     }
 
     static UINT64 QpcDistance(UINT64 lhs, UINT64 rhs)
@@ -98,28 +90,11 @@ namespace
         return closest != kSupportedSampleRatesHz.end() ? *closest : kDefaultSampleRateHz;
     }
 
-    static float ComputeMeanSquareEnergy(const float *samples, size_t sampleCount)
-    {
-        if (samples == nullptr || sampleCount == 0)
-        {
-            return 0.0f;
-        }
-
-        const double sum = std::accumulate(samples, samples + sampleCount, 0.0,
-                                           [](double total, float sample)
-                                           {
-                                               const double sampleValue = sample;
-                                               return total + (sampleValue * sampleValue);
-                                           });
-
-        return static_cast<float>(sum / static_cast<double>(sampleCount));
-    }
-
-    static SpeexResamplerRAII::ResamplerStatePtr CreateSpeexFloatResampler(int inputRateHz, int outputRateHz)
+    static SpeexResamplerRAII::ResamplerStatePtr CreateSpeexFloatResampler(int inputRateHz, int outputRateHz, int quality)
     {
         int err = RESAMPLER_ERR_SUCCESS;
         SpeexResamplerRAII::ResamplerStatePtr resampler(
-            speex_resampler_init(1, inputRateHz, outputRateHz, SPEEX_RESAMPLER_QUALITY_MAX, &err));
+            speex_resampler_init(1, inputRateHz, outputRateHz, quality, &err));
         if (err != RESAMPLER_ERR_SUCCESS || !resampler)
         {
             return {};
@@ -481,9 +456,6 @@ const AVRT_DATA CRegAPOProperties<1> CAecApoMFX::sm_RegProperties(
 // Helper Methods
 //-------------------------------------------------------------------------
 
-//
-// ProcessSpeexFrame - Process one frame through Speex AEC (in-place)
-//
 UINT64 CAecApoMFX::SamplesToQpcTicks(size_t sampleCount, int sampleRateHz) const
 {
     if (sampleCount == 0 || sampleRateHz <= 0 || m_qpcTicksPerSecond == 0)
@@ -511,7 +483,6 @@ void CAecApoMFX::ResetRenderReferenceState()
     }
 
     std::fill(m_renderReferenceQpc.begin(), m_renderReferenceQpc.end(), 0);
-    std::fill(m_renderReferenceEnergy.begin(), m_renderReferenceEnergy.end(), 0.0f);
 }
 
 void CAecApoMFX::ProcessCaptureFrame(const float *frameData, UINT64 captureFrameQpc)
@@ -566,7 +537,6 @@ void CAecApoMFX::PublishRenderReferenceFrame(const float *frameData, UINT64 fram
     m_renderReferenceSequence[slot].store(sequence + 1, std::memory_order_release);
     std::copy_n(frameData, m_frameSize, m_renderReferenceRing.data() + (slot * m_frameSize));
     m_renderReferenceQpc[slot] = frameStartQpc;
-    m_renderReferenceEnergy[slot] = ComputeMeanSquareEnergy(frameData, m_frameSize);
     m_renderReferenceSequence[slot].store(sequence + 2, std::memory_order_release);
     m_renderReferenceWriteCounter.store(frameId + 1, std::memory_order_release);
 }
@@ -593,9 +563,7 @@ void CAecApoMFX::QueueRenderReferenceSamples(const float *samples, size_t sample
 
 CAecApoMFX::ReferenceLookupStatus CAecApoMFX::TryGetRenderReferenceFrame(UINT64 captureQpc,
                                                                          float *outFrame,
-                                                                         size_t frameSize,
-                                                                         UINT64 *matchedReferenceQpc,
-                                                                         float *matchedReferenceEnergy)
+                                                                         size_t frameSize)
 {
     if (outFrame == nullptr || frameSize != m_frameSize || m_renderReferenceSlotCount == 0 || !m_renderReferenceSequence)
     {
@@ -608,13 +576,16 @@ CAecApoMFX::ReferenceLookupStatus CAecApoMFX::TryGetRenderReferenceFrame(UINT64 
         return ReferenceLookupStatus::kNoReference;
     }
 
+    // Speex models echo as a causal filter of the reference, so the reference must never lag
+    // the echo it cancels. Aim half a frame past the capture start, which selects the render
+    // frame starting within one frame after it; that small lead only uses a little of the
+    // adaptive filter tail, which then absorbs the real acoustic and device delay.
     UINT64 targetQpc = 0;
     UINT64 toleranceQpc = 0;
     if (captureQpc != 0 && m_qpcTicksPerSecond != 0)
     {
-        const UINT64 delayQpc = m_estimatedEchoDelayQpc.load(std::memory_order_relaxed);
         toleranceQpc = (m_qpcTicksPerSecond * kRenderReferenceToleranceMs) / 1000;
-        targetQpc = (captureQpc > delayQpc) ? (captureQpc - delayQpc) : captureQpc;
+        targetQpc = captureQpc + (SamplesToQpcTicks(frameSize, m_sampleRateHz) / 2);
     }
 
     bool found = false;
@@ -668,15 +639,6 @@ CAecApoMFX::ReferenceLookupStatus CAecApoMFX::TryGetRenderReferenceFrame(UINT64 
         return ReferenceLookupStatus::kConcurrentWrite;
     }
 
-    if (matchedReferenceQpc != nullptr)
-    {
-        *matchedReferenceQpc = m_renderReferenceQpc[bestSlot];
-    }
-    if (matchedReferenceEnergy != nullptr)
-    {
-        *matchedReferenceEnergy = m_renderReferenceEnergy[bestSlot];
-    }
-
     return ReferenceLookupStatus::kMatched;
 }
 
@@ -693,48 +655,10 @@ void CAecApoMFX::ProcessSpeexFrame(std::vector<float> &captureFrameScratch, UINT
     std::vector<int16_t> &speexRef16 = m_speexRef16;
     std::vector<int16_t> &speexOut16 = m_speexOut16;
 
-    UINT64 matchedReferenceQpc = 0;
-    float matchedReferenceEnergy = 0.0f;
-    const ReferenceLookupStatus lookupStatus =
-        TryGetRenderReferenceFrame(captureQpc,
-                                   renderFrameScratch.data(),
-                                   frameSize,
-                                   &matchedReferenceQpc,
-                                   &matchedReferenceEnergy);
-    if (lookupStatus != ReferenceLookupStatus::kMatched)
+    if (TryGetRenderReferenceFrame(captureQpc, renderFrameScratch.data(), frameSize) !=
+        ReferenceLookupStatus::kMatched)
     {
         return;
-    }
-
-    if (captureQpc != 0 && matchedReferenceQpc != 0 && m_qpcTicksPerSecond != 0)
-    {
-        const int64_t referenceDelta = static_cast<int64_t>(captureQpc) - static_cast<int64_t>(matchedReferenceQpc);
-
-        const float captureEnergy = ComputeMeanSquareEnergy(captureFrameScratch.data(), frameSize);
-        if (referenceDelta >= 0 &&
-            captureEnergy >= kDelayEstimatorEnergyFloor &&
-            matchedReferenceEnergy >= kDelayEstimatorEnergyFloor)
-        {
-            const UINT64 minDelayQpc = (m_qpcTicksPerSecond * kMinEchoDelayMs) / 1000;
-            const UINT64 maxDelayQpc = (m_qpcTicksPerSecond * kMaxEchoDelayMs) / 1000;
-            const UINT64 observedDelayQpc = static_cast<UINT64>(referenceDelta);
-            const UINT64 clampedDelayQpc = (std::clamp)(observedDelayQpc, minDelayQpc, maxDelayQpc);
-            const UINT64 estimatedDelayQpc = m_estimatedEchoDelayQpc.load(std::memory_order_relaxed);
-
-            if (estimatedDelayQpc == 0)
-            {
-                m_estimatedEchoDelayQpc.store(clampedDelayQpc, std::memory_order_relaxed);
-            }
-            else
-            {
-                const int64_t delta =
-                    static_cast<int64_t>(clampedDelayQpc) - static_cast<int64_t>(estimatedDelayQpc);
-                const int64_t step = delta / (1 << kDelayUpdateSmoothingShift);
-                const UINT64 smoothedDelayQpc =
-                    static_cast<UINT64>(static_cast<int64_t>(estimatedDelayQpc) + step);
-                m_estimatedEchoDelayQpc.store(smoothedDelayQpc, std::memory_order_relaxed);
-            }
-        }
     }
 
     // AVX2-optimized float->int16 conversion
@@ -803,18 +727,9 @@ void CAecApoMFX::RunRnnoiseFrame()
         m_rnnoiseFrameSize,
         kRnnoisePcmScale);
 
-    const float vad = rnnoise_process_frame(m_rnnoiseState.get(),
-                                            m_rnnoiseOutputScratch.data(),
-                                            m_rnnoiseInputScratch.data());
-    if (vad >= kRnnoiseVadThreshold)
-    {
-        m_rnnoiseVadGraceSamplesRemaining = RnnoiseVadGraceSamples();
-    }
-    else if (m_rnnoiseVadGraceSamplesRemaining > 0)
-    {
-        m_rnnoiseVadGraceSamplesRemaining =
-            (std::max)(0, m_rnnoiseVadGraceSamplesRemaining - m_rnnoiseFrameSize);
-    }
+    rnnoise_process_frame(m_rnnoiseState.get(),
+                          m_rnnoiseOutputScratch.data(),
+                          m_rnnoiseInputScratch.data());
 
     // AVX2-optimized PCM scale down
     AudioSampleConverter::SIMD::ScaleFloatArray_AVX2(
@@ -938,7 +853,6 @@ void CAecApoMFX::InitializeProcessingBuffers()
     m_renderReferenceSlotCount = (m_frameSize > 0) ? kRenderReferenceFrameSlots : 0;
     m_renderReferenceRing.assign(m_renderReferenceSlotCount * m_frameSize, 0.0f);
     m_renderReferenceQpc.assign(m_renderReferenceSlotCount, 0);
-    m_renderReferenceEnergy.assign(m_renderReferenceSlotCount, 0.0f);
     if (m_renderReferenceSlotCount > 0)
     {
         m_renderReferenceSequence = std::make_unique<std::atomic<uint32_t>[]>(m_renderReferenceSlotCount);
@@ -948,7 +862,6 @@ void CAecApoMFX::InitializeProcessingBuffers()
         m_renderReferenceSequence.reset();
     }
     ResetRenderReferenceState();
-    m_estimatedEchoDelayQpc.store((m_qpcTicksPerSecond * kInitialEchoDelayMs) / 1000, std::memory_order_relaxed);
 }
 
 //
@@ -985,6 +898,7 @@ void CAecApoMFX::InitializeSpeexProcessors()
 void CAecApoMFX::InitializeRenderReferenceProcessors()
 {
     m_renderResampler.reset();
+    m_renderResamplerLatencyQpc = 0;
     ResetRenderReferenceState();
 
     if (m_renderSampleRateHz <= 0 || m_sampleRateHz <= 0 || m_renderSampleRateHz == m_sampleRateHz)
@@ -992,7 +906,13 @@ void CAecApoMFX::InitializeRenderReferenceProcessors()
         return;
     }
 
-    m_renderResampler = CreateSpeexFloatResampler(m_renderSampleRateHz, m_sampleRateHz);
+    m_renderResampler = CreateSpeexFloatResampler(m_renderSampleRateHz, m_sampleRateHz, kRenderReferenceResamplerQuality);
+    if (m_renderResampler)
+    {
+        m_renderResamplerLatencyQpc = SamplesToQpcTicks(
+            static_cast<size_t>(speex_resampler_get_output_latency(m_renderResampler.get())),
+            m_sampleRateHz);
+    }
 }
 
 //
@@ -1003,9 +923,6 @@ void CAecApoMFX::InitializeRnnoiseProcessors()
     m_rnnoiseState.reset();
     m_rnnoiseResamplerIn.reset();
     m_rnnoiseResamplerOut.reset();
-    m_rnnoiseFrameSize = 0;
-    m_rnnoiseVadGraceSamplesRemaining = 0;
-
     m_rnnoiseFrameSize = rnnoise_get_frame_size();
     if (m_rnnoiseFrameSize <= 0)
     {
@@ -1015,15 +932,14 @@ void CAecApoMFX::InitializeRnnoiseProcessors()
     m_rnnoiseState.reset(rnnoise_create(nullptr));
     m_rnnoiseInputScratch.assign(m_rnnoiseFrameSize, 0.0f);
     m_rnnoiseOutputScratch.assign(m_rnnoiseFrameSize, 0.0f);
-    m_rnnoiseVadGraceSamplesRemaining = RnnoiseVadGraceSamples();
 
     if (m_sampleRateHz == kRnnoiseSampleRateHz)
     {
         return;
     }
 
-    m_rnnoiseResamplerIn = CreateSpeexFloatResampler(m_sampleRateHz, kRnnoiseSampleRateHz);
-    m_rnnoiseResamplerOut = CreateSpeexFloatResampler(kRnnoiseSampleRateHz, m_sampleRateHz);
+    m_rnnoiseResamplerIn = CreateSpeexFloatResampler(m_sampleRateHz, kRnnoiseSampleRateHz, kVoiceResamplerQuality);
+    m_rnnoiseResamplerOut = CreateSpeexFloatResampler(kRnnoiseSampleRateHz, m_sampleRateHz, kVoiceResamplerQuality);
     if (!m_rnnoiseResamplerIn || !m_rnnoiseResamplerOut)
     {
         m_rnnoiseResamplerIn.reset();
@@ -1679,6 +1595,10 @@ CAecApoMFX::AddAuxiliaryInput(
 
     IF_TRUE_ACTION_JUMP(m_bIsLocked, hResult = APOERR_APO_LOCKED, Exit);
     IF_TRUE_ACTION_JUMP(!m_bIsInitialized, hResult = APOERR_NOT_INITIALIZED, Exit);
+    IF_TRUE_ACTION_JUMP(pInputConnection == nullptr, hResult = E_POINTER, Exit);
+
+    // This APO can only handle 1 auxiliary input
+    IF_TRUE_ACTION_JUMP(m_hasAuxiliaryInput, hResult = APOERR_NUM_CONNECTIONS_INVALID, Exit);
 
     bSupported = FALSE;
     hResult = IsInputFormatSupportedForAec(pInputConnection->pFormat, &bSupported);
@@ -1687,14 +1607,6 @@ CAecApoMFX::AddAuxiliaryInput(
 
     hResult = pInputConnection->pFormat->GetUncompressedAudioFormat(&renderFormat);
     IF_FAILED_JUMP(hResult, Exit);
-    m_renderSamplesPerFrame = renderFormat.dwSamplesPerFrame;
-    m_renderSampleRateHz = GetClosestSupportedSampleRate(renderFormat.fFramesPerSecond);
-    m_renderSampleFormat = GetAecSampleFormat(renderFormat);
-
-    // This APO can only handle 1 auxiliary input
-    IF_TRUE_ACTION_JUMP(m_auxiliaryInputId != 0, hResult = APOERR_NUM_CONNECTIONS_INVALID, Exit);
-
-    m_auxiliaryInputId = dwInputId;
 
     IF_TRUE_ACTION_JUMP(((pbyData == nullptr) && (cbDataSize != 0)), hResult = E_INVALIDARG, Exit);
     IF_TRUE_ACTION_JUMP(((pbyData != nullptr) && (cbDataSize == 0)), hResult = E_INVALIDARG, Exit);
@@ -1722,7 +1634,12 @@ CAecApoMFX::AddAuxiliaryInput(
         //
     }
 
-    // Signal to AEC algorithm that there is a reference audio stream
+    // Commit only after every check passed, so a rejected call leaves the existing input intact.
+    m_auxiliaryInputId = dwInputId;
+    m_hasAuxiliaryInput = true;
+    m_renderSamplesPerFrame = renderFormat.dwSamplesPerFrame;
+    m_renderSampleRateHz = GetClosestSupportedSampleRate(renderFormat.fFramesPerSecond);
+    m_renderSampleFormat = GetAecSampleFormat(renderFormat);
 
 Exit:
     return hResult;
@@ -1738,16 +1655,16 @@ CAecApoMFX::RemoveAuxiliaryInput(DWORD dwInputId)
     IF_TRUE_ACTION_JUMP(!m_bIsInitialized, hResult = APOERR_NOT_INITIALIZED, Exit);
 
     // This APO can only handle 1 auxiliary input
-    IF_TRUE_ACTION_JUMP(m_auxiliaryInputId != dwInputId, hResult = APOERR_INVALID_INPUTID, Exit);
+    IF_TRUE_ACTION_JUMP(!m_hasAuxiliaryInput || m_auxiliaryInputId != dwInputId, hResult = APOERR_INVALID_INPUTID, Exit);
 
     m_auxiliaryInputId = 0;
+    m_hasAuxiliaryInput = false;
     m_renderSamplesPerFrame = 0;
     m_renderSampleRateHz = 0;
     m_renderSampleFormat = AecSampleFormat::kUnknown;
     m_renderResampler.reset();
+    m_renderResamplerLatencyQpc = 0;
     ResetRenderReferenceState();
-
-    // Signal to AEC algorithm that there is no longer any reference audio stream
 
 Exit:
     return hResult;
@@ -1762,6 +1679,7 @@ CAecApoMFX::IsInputFormatSupported(IAudioMediaType *pRequestedInputFormat,
     BOOL bSupported = FALSE;
 
     IF_TRUE_ACTION_JUMP((pRequestedInputFormat == nullptr) || (ppSupportedInputFormat == nullptr), hResult = E_POINTER, Exit);
+    *ppSupportedInputFormat = nullptr;
 
     bSupported = FALSE;
     hResult = IsInputFormatSupportedForAec(pRequestedInputFormat, &bSupported);
@@ -1833,9 +1751,15 @@ CAecApoMFX::AcceptInput(DWORD dwInputId,
     {
         spx_uint32_t inLen = static_cast<spx_uint32_t>(frames - inputOffset);
         spx_uint32_t outLen = static_cast<spx_uint32_t>(m_renderResampledScratch.size());
-        const UINT64 chunkQpc = (inputQpc != 0)
-                                  ? inputQpc + SamplesToQpcTicks(inputOffset, m_renderSampleRateHz)
-                                  : 0;
+        // Resampled output trails its input by the filter latency. Stamp it with the time it was
+        // rendered, otherwise the reference lags the echo by that latency and short echo paths
+        // become non-causal for Speex.
+        UINT64 chunkQpc = 0;
+        if (inputQpc != 0)
+        {
+            chunkQpc = inputQpc + SamplesToQpcTicks(inputOffset, m_renderSampleRateHz);
+            chunkQpc = (chunkQpc > m_renderResamplerLatencyQpc) ? (chunkQpc - m_renderResamplerLatencyQpc) : 1;
+        }
         const int err = speex_resampler_process_float(m_renderResampler.get(),
                                                       0,
                                                       m_renderScratch.data() + inputOffset,
@@ -1862,6 +1786,11 @@ CAecApoMFX::AcceptInput(DWORD dwInputId,
 
 STDMETHODIMP CAecApoMFX::GetApoNotificationRegistrationInfo(_Out_writes_(*count) APO_NOTIFICATION_DESCRIPTOR **apoNotifications, _Out_ DWORD *count)
 {
+    if (apoNotifications == nullptr || count == nullptr)
+    {
+        return E_POINTER;
+    }
+
     *apoNotifications = nullptr;
     *count = 0;
     // Placeholder: no endpoint notifications yet.

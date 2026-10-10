@@ -163,7 +163,8 @@ public:
     STDMETHOD_(void, HandleNotification)(_In_ APO_NOTIFICATION *apoNotification) override;
 
 public:
-    UINT64 m_auxiliaryInputId = 0;
+    DWORD m_auxiliaryInputId = 0;
+    bool m_hasAuxiliaryInput = false;
     static const CRegAPOProperties<1> sm_RegProperties; // registration properties
     GUID m_audioSignalProcessingMode = GUID_NULL;
     UINT32 m_inputSamplesPerFrame = 0;
@@ -200,9 +201,7 @@ private:
     void PublishRenderReferenceFrame(const float *frameData, UINT64 frameStartQpc);
     ReferenceLookupStatus TryGetRenderReferenceFrame(UINT64 captureQpc,
                                                      float *outFrame,
-                                                     size_t frameSize,
-                                                     UINT64 *matchedReferenceQpc,
-                                                     float *matchedReferenceEnergy);
+                                                     size_t frameSize);
 
     // Helper method for APOProcess
     bool HasRealtimeScratchCapacity(UINT32 frames) const;
@@ -230,6 +229,7 @@ private:
     std::vector<float> m_outputScratch;
     SpeexRAII::EchoStatePtr m_speexState;
     SpeexResamplerRAII::ResamplerStatePtr m_renderResampler;
+    UINT64 m_renderResamplerLatencyQpc = 0;
     std::vector<int16_t> m_speexMic16;
     std::vector<int16_t> m_speexRef16;
     std::vector<int16_t> m_speexOut16;
@@ -238,17 +238,14 @@ private:
     SpeexResamplerRAII::ResamplerStatePtr m_rnnoiseResamplerIn;
     SpeexResamplerRAII::ResamplerStatePtr m_rnnoiseResamplerOut;
     int m_rnnoiseFrameSize = 0;
-    int m_rnnoiseVadGraceSamplesRemaining = 0;
     std::vector<float> m_rnnoiseInputScratch;
     std::vector<float> m_rnnoiseOutputScratch;
     VoiceEnhancer m_voiceEnhancer;
 
     std::vector<float> m_renderReferenceRing;
     std::vector<UINT64> m_renderReferenceQpc;
-    std::vector<float> m_renderReferenceEnergy;
     std::unique_ptr<std::atomic<uint32_t>[]> m_renderReferenceSequence;
     std::atomic<uint64_t> m_renderReferenceWriteCounter{0};
-    std::atomic<uint64_t> m_estimatedEchoDelayQpc{0};
     size_t m_renderReferenceSlotCount = 0;
     size_t m_renderAssemblyCount = 0;
     size_t m_captureAssemblyCount = 0;
