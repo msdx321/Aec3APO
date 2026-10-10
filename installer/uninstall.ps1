@@ -156,11 +156,35 @@ function Invoke-DeleteDriverPackage {
     }
 }
 
+. (Join-Path $PSScriptRoot "EndpointFx.ps1")
+
 if (-not (Test-Administrator)) {
     throw "This script must be run in an elevated PowerShell to uninstall drivers and update certificate stores."
 }
 
 $infPaths = @($ExtensionInfPath, $InfPath) | Where-Object { $_ }
+
+# Read the extension id before the packages are deleted so every component device it created,
+# including ones left behind by renamed components, can be removed afterwards.
+$extensionId = $null
+if (Test-Path -LiteralPath $ExtensionInfPath) {
+    $match = Select-String -LiteralPath $ExtensionInfPath -Pattern '^\s*ExtensionId\s*=\s*(\{[0-9A-Fa-f-]+\})'
+    if ($match) {
+        $extensionId = $match.Matches[0].Groups[1].Value
+    }
+}
+
+# Detach the APO from every capture endpoint before its DLL goes away, then drop the
+# machine-wide registration the component INF added.
+$apoClsid = $null
+if (Test-Path -LiteralPath $InfPath) {
+    $apoClsid = Get-InfStringValue -Path $InfPath -Name "AEC_EFFECTPACK_FX_MODE_CLSID"
+    $endpointFx = Build-EndpointFxTool -OutputDir (Join-Path $PSScriptRoot "..\build\installer")
+    & $endpointFx clear all $apoClsid
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "Could not detach the APO from every capture endpoint."
+    }
+}
 
 foreach ($inf in $infPaths) {
     if (-not (Test-Path -LiteralPath $inf)) {
@@ -188,6 +212,21 @@ if ($resolvedDevcon) {
     }
 } else {
     Write-Host "devcon.exe not found. Skipping explicit SWC device removal."
+}
+
+if ($extensionId) {
+    $prefix = "SWD\DRIVERENUM\$extensionId#"
+    Get-PnpDevice -ErrorAction SilentlyContinue |
+        Where-Object { $_.InstanceId.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase) } |
+        ForEach-Object { & pnputil /remove-device $_.InstanceId }
+}
+
+if ($apoClsid) {
+    foreach ($key in @("HKLM:\SOFTWARE\Classes\CLSID\$apoClsid", "HKLM:\SOFTWARE\Classes\AudioEngine\AudioProcessingObjects\$apoClsid")) {
+        if (Test-Path -LiteralPath $key) {
+            Remove-Item -LiteralPath $key -Recurse -Force
+        }
+    }
 }
 
 $storesToClean = @(

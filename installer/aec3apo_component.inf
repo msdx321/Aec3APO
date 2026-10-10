@@ -5,7 +5,7 @@ Signature   = "$WINDOWS NT$"
 Class       = AudioProcessingObject
 ClassGuid   = {5989fce8-9cd0-467d-8a6a-5419e31529d4}
 Provider    = %ProviderName%
-DriverVer = 07/14/2026,0.17.30.121
+DriverVer = 10/10/2026,16.18.16.447
 CatalogFile = aec3apo.cat
 PnpLockDown = 1
 
@@ -44,6 +44,25 @@ HKR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"MaxOutput
 HKR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"MaxInstances",%REG_DWORD%,0xffffffff
 HKR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"NumAPOInterfaces",%REG_DWORD%,1
 HKR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"APOInterface0",,"{FD7F2B29-24D0-4B5C-B177-592C39F9CA10}"
+
+; Machine-wide COM and APO registration. Endpoints that list this APO as their mode
+; effect (see AecEndpointFx) resolve it here; the device-scoped keys above only serve
+; the effect pack.
+HKCR,CLSID\%AEC_EFFECTPACK_FX_MODE_CLSID%,,,%APO_MFX_FriendlyName%
+HKCR,CLSID\%AEC_EFFECTPACK_FX_MODE_CLSID%\InProcServer32,,%REG_EXPAND_SZ%,%13%\AecApo.dll
+HKCR,CLSID\%AEC_EFFECTPACK_FX_MODE_CLSID%\InProcServer32,ThreadingModel,,"Both"
+HKCR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"FriendlyName",,%APO_MFX_FriendlyName%
+HKCR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"Copyright",,%Copyright%
+HKCR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"MajorVersion",%REG_DWORD%,1
+HKCR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"MinorVersion",%REG_DWORD%,1
+HKCR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"Flags", %REG_DWORD%,%APO_FLAG_AEC%
+HKCR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"MinInputConnections",%REG_DWORD%,1
+HKCR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"MaxInputConnections",%REG_DWORD%,1
+HKCR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"MinOutputConnections",%REG_DWORD%,1
+HKCR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"MaxOutputConnections",%REG_DWORD%,1
+HKCR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"MaxInstances",%REG_DWORD%,0xffffffff
+HKCR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"NumAPOInterfaces",%REG_DWORD%,1
+HKCR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"APOInterface0",,"{FD7F2B29-24D0-4B5C-B177-592C39F9CA10}"
 
 ; Friendly Name
 HKR,,FriendlyName,,%Apo.ComponentDesc%

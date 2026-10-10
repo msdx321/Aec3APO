@@ -135,10 +135,107 @@ function Assert-PathExists {
     }
 }
 
+function Get-PublishedDriverNames {
+    param([string]$OriginalName)
+
+    $drivers = [System.Collections.Generic.List[object]]::new()
+    $current = @{}
+    $lines = & pnputil /enum-drivers
+    foreach ($line in $lines) {
+        if ($line -match '^\s*$') {
+            if ($current.PublishedName -or $current.OriginalName) {
+                [void]$drivers.Add([pscustomobject]$current)
+            }
+            $current = @{}
+            continue
+        }
+
+        if ($line -match 'Published Name\s*:\s*(\S+)') {
+            $current.PublishedName = $Matches[1]
+            continue
+        }
+
+        if ($line -match 'Original Name\s*:\s*(\S+)') {
+            $current.OriginalName = $Matches[1]
+            continue
+        }
+    }
+
+    if ($current.PublishedName -or $current.OriginalName) {
+        [void]$drivers.Add([pscustomobject]$current)
+    }
+
+    $drivers |
+        Where-Object { $_.PublishedName -and $_.OriginalName -and $_.OriginalName.Equals($OriginalName, [System.StringComparison]::OrdinalIgnoreCase) } |
+        Select-Object -ExpandProperty PublishedName -Unique
+}
+
+function Add-DriverPackage {
+    param(
+        [Parameter(Mandatory=$true)]
+        [string]$Path
+    )
+
+    # pnputil returns 259 when the package is already installed and up to date, and 3010 when
+    # a reboot is required; neither is a failure.
+    $output = & pnputil /add-driver $Path /install
+    $output | Write-Host
+    if ($LASTEXITCODE -notin @(0, 259, 3010)) {
+        exit $LASTEXITCODE
+    }
+
+    $published = $output | Select-String -Pattern 'Published Name\s*:\s*(\S+)' | Select-Object -First 1
+    if (-not $published) {
+        throw "pnputil did not report a published name for $Path."
+    }
+    return $published.Matches[0].Groups[1].Value
+}
+
+# Every install publishes a new package, and a renamed component leaves its old device behind.
+# A stale device still registers the same effect pack, which stops the audio endpoint builder
+# from offering the current one, so clear out what earlier installs left.
+function Remove-StaleEffectPackDevices {
+    param(
+        [Parameter(Mandatory=$true)]
+        [string]$ExtensionId
+    )
+
+    $prefix = "SWD\DRIVERENUM\$ExtensionId#"
+    Get-PnpDevice -ErrorAction SilentlyContinue |
+        Where-Object { -not $_.Present -and $_.InstanceId.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase) } |
+        ForEach-Object {
+            Write-Host "Removing stale effect pack device $($_.InstanceId)"
+            & pnputil /remove-device $_.InstanceId
+        }
+}
+
+function Remove-OldDriverPackages {
+    param(
+        [Parameter(Mandatory=$true)]
+        [string]$OriginalName,
+        [Parameter(Mandatory=$true)]
+        [string]$KeepPublishedName
+    )
+
+    foreach ($name in @(Get-PublishedDriverNames -OriginalName $OriginalName)) {
+        if ($name -ieq $KeepPublishedName) {
+            continue
+        }
+
+        Write-Host "Removing old driver package $name ($OriginalName)"
+        & pnputil /delete-driver $name
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "Could not remove $name; it may still be in use by a device."
+        }
+    }
+}
+
 function Test-Administrator {
     $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
+
+. (Join-Path $PSScriptRoot "EndpointFx.ps1")
 
 if (-not (Test-Administrator)) {
     throw "This script must be run in an elevated PowerShell to write HKLM and install the SWC device."
@@ -212,9 +309,22 @@ $sigArgs += @("/tr", $TimestampUrl, "/td", "SHA256", $catPath)
 
 Invoke-NativeCommand -FilePath $signtool -ArgumentList $sigArgs
 
-Invoke-NativeCommand -FilePath "pnputil" -ArgumentList @("/add-driver", $InfPath, "/install")
+$extensionId = (Select-String -LiteralPath $ExtensionInfPath -Pattern '^\s*ExtensionId\s*=\s*(\{[0-9A-Fa-f-]+\})').Matches[0].Groups[1].Value
+Remove-StaleEffectPackDevices -ExtensionId $extensionId
 
-Invoke-NativeCommand -FilePath "pnputil" -ArgumentList @("/add-driver", $ExtensionInfPath, "/install")
+$componentPublishedName = Add-DriverPackage -Path $InfPath
+$extensionPublishedName = Add-DriverPackage -Path $ExtensionInfPath
+
+Remove-OldDriverPackages -OriginalName (Split-Path $InfPath -Leaf) -KeepPublishedName $componentPublishedName
+Remove-OldDriverPackages -OriginalName (Split-Path $ExtensionInfPath -Leaf) -KeepPublishedName $extensionPublishedName
+
+# Windows does not attach a self-signed effect pack to endpoints, so attach the APO as the
+# capture endpoint's mode effect directly. Pass -EndpointId to pick a mic other than the
+# default communications capture device.
+$apoClsid = Get-InfStringValue -Path $InfPath -Name "AEC_EFFECTPACK_FX_MODE_CLSID"
+$endpointFx = Build-EndpointFxTool -OutputDir (Join-Path $BuildRoot "build\installer")
+$targetEndpoint = if ($EndpointId) { $EndpointId } else { "default" }
+Invoke-NativeCommand -FilePath $endpointFx -ArgumentList @("set", $targetEndpoint, $apoClsid)
 
 Restart-Service Audiosrv -Force
 Restart-Service AudioEndpointBuilder -Force
