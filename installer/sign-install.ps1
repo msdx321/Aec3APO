@@ -15,6 +15,7 @@ param(
     [string]$Inf2CatOs = "10_X64",
     [ValidateSet("CurrentUser","LocalMachine")]
     [string]$TrustStore = "LocalMachine",
+    [switch]$AttachToMicrophone,
     [string]$EndpointId
 )
 
@@ -318,13 +319,17 @@ $extensionPublishedName = Add-DriverPackage -Path $ExtensionInfPath
 Remove-OldDriverPackages -OriginalName (Split-Path $InfPath -Leaf) -KeepPublishedName $componentPublishedName
 Remove-OldDriverPackages -OriginalName (Split-Path $ExtensionInfPath -Leaf) -KeepPublishedName $extensionPublishedName
 
-# Windows does not attach a self-signed effect pack to endpoints, so attach the APO as the
-# capture endpoint's mode effect directly. Pass -EndpointId to pick a mic other than the
-# default communications capture device.
+# Settings offers the effect pack under Audio enhancements, so attaching directly is opt-in:
+# pass -AttachToMicrophone (and optionally -EndpointId) for Windows builds that hide the
+# option. Without it, any direct attachment from an earlier install is removed so the APO
+# is not attached twice.
 $apoClsid = Get-InfStringValue -Path $InfPath -Name "AEC_EFFECTPACK_FX_MODE_CLSID"
 $endpointFx = Build-EndpointFxTool -OutputDir (Join-Path $BuildRoot "build\installer")
-$targetEndpoint = if ($EndpointId) { $EndpointId } else { "default" }
-Invoke-NativeCommand -FilePath $endpointFx -ArgumentList @("set", $targetEndpoint, $apoClsid)
+Invoke-NativeCommand -FilePath $endpointFx -ArgumentList @("clear", "all", $apoClsid)
+if ($AttachToMicrophone) {
+    $targetEndpoint = if ($EndpointId) { $EndpointId } else { "default" }
+    Invoke-NativeCommand -FilePath $endpointFx -ArgumentList @("set", $targetEndpoint, $apoClsid)
+}
 
 Restart-Service Audiosrv -Force
 Restart-Service AudioEndpointBuilder -Force

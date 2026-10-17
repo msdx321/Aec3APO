@@ -20,10 +20,18 @@ Build (x64)
   `& 'C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\amd64\MSBuild.exe' AecApo.sln /p:Configuration=Release /p:Platform=x64 /m`
 - MSBuild invokes CMake to build SpeexDSP and RNNoise into `build\speexdsp` and `build\rnnoise`.
 
-Install (testing)
+Setup program
+- After building `Release|x64`, run `installer\build-setup.ps1` (no elevation needed). It signs the driver catalog with the test certificate from your user store (creating `CN=AEC3APO Test` if needed, or pass `-PfxPath`), embeds the package and the public certificate, and writes a signed `build\installer\Aec3ApoSetup.exe`. Pass `-NoTimestamp` to sign offline.
+- `Aec3ApoSetup.exe` asks for elevation, trusts the test certificate in the machine Root and TrustedPublisher stores, installs the component and extension packages, removes stale effect pack devices and older driver packages, restarts the audio services, and registers in Apps & features. Then choose Aec3Apo under Settings > System > Sound > (microphone) > Audio enhancements.
+- The install dialog has an opt-in checkbox (`/attach` on the command line) that also sets the APO as the default communications microphone's mode effect, for Windows builds whose Settings does not offer the enhancement. Without it, any earlier direct attachment is removed.
+- Uninstall from Apps & features, or run `Aec3ApoSetup.exe /uninstall`. It detaches the APO from every microphone, removes the packages, devices, and APO registration, and removes the certificate only if setup added it. Files still in use are deleted at the next restart.
+- `/quiet` runs either mode without UI. Exit codes: 0 success, 3010 reboot required, 1602 cancelled, 1603 failed. Each run appends to `%TEMP%\Aec3ApoSetup.log`.
+- On some Windows builds the Settings page for microphones does not show its Advanced section, and with it Audio enhancements; use the attach option there.
+
+Install from a dev build (testing)
 - Run PowerShell as Administrator.
-- `installer\sign-install.ps1` copies the built DLL, signs the catalog, installs the driver, and attaches the APO to a microphone. It also removes driver packages and effect pack devices left by earlier installs.
-- Windows does not offer a self-signed effect pack under Audio enhancements, so the script sets the APO as the capture endpoint's mode effect (`PKEY_FX_ModeEffectClsid`) through `installer\AecEndpointFx.cpp`. It targets the default communications microphone; pass `-EndpointId` to pick another. `AecEndpointFx list` shows capture endpoint ids and their current mode effect. The script will not replace a mode effect that belongs to another APO.
+- `installer\sign-install.ps1` copies the built DLL, signs the catalog, installs the driver, and removes driver packages and effect pack devices left by earlier installs.
+- `-AttachToMicrophone` also sets the APO as a capture endpoint's mode effect (`PKEY_FX_ModeEffectClsid`) through `installer\AecEndpointFx.cpp`. It targets the default communications microphone; pass `-EndpointId` to pick another. `AecEndpointFx list` shows capture endpoint ids and their current mode effect. Neither the script nor setup replaces a mode effect that belongs to another APO.
 - If `-PfxPath` is omitted, `installer\sign-install.ps1` creates a self-signed test cert, exports it to `installer\aec3apo_test.pfx`, and trusts it for the current user.
 - `installer\uninstall.ps1` detaches the APO from every capture endpoint and removes the packages, devices, and registration.
 

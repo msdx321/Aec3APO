@@ -1,0 +1,53 @@
+//
+// Aec3ApoSetup.rc
+//
+// The payload files are staged next to this script's working directory by
+// build-setup.ps1, which also defines the AEC_VERSION_* values from the stamped INF.
+//
+
+#include <windows.h>
+#include "resource.h"
+
+#ifndef AEC_VERSION_MAJOR
+#define AEC_VERSION_MAJOR 0
+#define AEC_VERSION_MINOR 0
+#define AEC_VERSION_BUILD 0
+#define AEC_VERSION_REVISION 0
+#define AEC_VERSION_STRING "0.0.0.0"
+#endif
+
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "Aec3ApoSetup.manifest"
+
+IDR_PAYLOAD_COMPONENT_INF RCDATA "aec3apo_component.inf"
+IDR_PAYLOAD_EXTENSION_INF RCDATA "aec3apo_extension.inf"
+IDR_PAYLOAD_CATALOG RCDATA "aec3apo.cat"
+IDR_PAYLOAD_DLL RCDATA "AecApo.dll"
+IDR_PAYLOAD_CERTIFICATE RCDATA "aec3apo_test.cer"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION AEC_VERSION_MAJOR, AEC_VERSION_MINOR, AEC_VERSION_BUILD, AEC_VERSION_REVISION
+PRODUCTVERSION AEC_VERSION_MAJOR, AEC_VERSION_MINOR, AEC_VERSION_BUILD, AEC_VERSION_REVISION
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "msdx321"
+            VALUE "FileDescription", "Aec3Apo Setup"
+            VALUE "FileVersion", AEC_VERSION_STRING
+            VALUE "InternalName", "Aec3ApoSetup"
+            VALUE "OriginalFilename", "Aec3ApoSetup.exe"
+            VALUE "ProductName", "Aec3Apo"
+            VALUE "ProductVersion", AEC_VERSION_STRING
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

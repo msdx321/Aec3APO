@@ -6,10 +6,13 @@ function Get-InfStringValue {
         [Parameter(Mandatory=$true)]
         [string]$Path,
         [Parameter(Mandatory=$true)]
-        [string]$Name
+        [string]$Name,
+        # For keys such as DriverVer whose value is not a quoted string.
+        [switch]$Unquoted
     )
 
-    $match = Select-String -LiteralPath $Path -Pattern ('^\s*' + [regex]::Escape($Name) + '\s*=\s*"([^"]*)"') |
+    $valuePattern = if ($Unquoted) { '([^;\r\n]*?)\s*(;.*)?$' } else { '"([^"]*)"' }
+    $match = Select-String -LiteralPath $Path -Pattern ('^\s*' + [regex]::Escape($Name) + '\s*=\s*' + $valuePattern) |
         Select-Object -First 1
     if (-not $match) {
         throw "$Name not found in $Path."
