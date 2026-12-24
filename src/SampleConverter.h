@@ -13,16 +13,11 @@
 #include <cstdint>
 #include <type_traits>
 
+#include "SampleConverterSIMD.h"
+
 namespace AudioSampleConverter
 {
-    // Forward declarations for SIMD functions
-    namespace SIMD
-    {
-        void ExtractStereoToMono_Float_AVX2(const float *input, float *output, size_t frames);
-        void WriteMonoToStereo_Float_AVX2(const float *input, float *output, size_t frames);
-        void ConvertFloatToInt32_AVX2(const float *input, int32_t *output, size_t count, float scale_factor);
-        void ConvertInt32ToFloat_AVX2(const int32_t *input, float *output, size_t count, float scale_factor);
-    }
+    extern const bool kUseAvx2;
 
     // Sample format conversion scale factors
     constexpr float kInt16ScaleFactor = 32768.0f;
@@ -202,7 +197,7 @@ namespace AudioSampleConverter
         const int32_t *in = static_cast<const int32_t *>(input);
 
         // AVX2 fast path for mono (channels == 1, no averaging needed)
-        if (channels == 1)
+        if (kUseAvx2 && channels == 1)
         {
             SIMD::ConvertInt32ToFloat_AVX2(in, out, frames, kInt32ScaleFactor);
             return;
@@ -250,7 +245,7 @@ namespace AudioSampleConverter
         int32_t *out = static_cast<int32_t *>(output);
 
         // AVX2 fast path for mono (channels == 1)
-        if (channels == 1)
+        if (kUseAvx2 && channels == 1)
         {
             SIMD::ConvertFloatToInt32_AVX2(mono, out, frames, kInt32ScaleFactor);
             return;
@@ -268,7 +263,7 @@ namespace AudioSampleConverter
         int32_t *out = static_cast<int32_t *>(output);
 
         // AVX2 fast path for mono (channels == 1)
-        if (channels == 1)
+        if (kUseAvx2 && channels == 1)
         {
             SIMD::ConvertFloatToInt32_AVX2(mono, out, frames, kInt24ScaleFactor);
             return;
@@ -301,7 +296,7 @@ namespace AudioSampleConverter
                 return;
             }
 
-            if (averageChannels && channels == 2)
+            if (kUseAvx2 && averageChannels && channels == 2)
             {
                 SIMD::ExtractStereoToMono_Float_AVX2(
                     static_cast<const float *>(input),
@@ -352,7 +347,7 @@ namespace AudioSampleConverter
                 return;
             }
 
-            if (channels == 2)
+            if (kUseAvx2 && channels == 2)
             {
                 SIMD::WriteMonoToStereo_Float_AVX2(
                     in,

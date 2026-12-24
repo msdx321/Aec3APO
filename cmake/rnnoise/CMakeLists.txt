@@ -49,7 +49,6 @@ if (CMAKE_GENERATOR_PLATFORM MATCHES "Win32|x64")
     set_source_files_properties(
         "${RNNOISE_ROOT}/src/x86/nnet_sse4_1.c"
         PROPERTIES
-            COMPILE_OPTIONS "/arch:AVX"
             COMPILE_DEFINITIONS "__SSE4_1__")
     set_source_files_properties(
         "${RNNOISE_ROOT}/src/x86/nnet_avx2.c"

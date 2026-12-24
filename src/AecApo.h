@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <atomic>
 
+#include "AecDiagnostics.h"
 #include "SampleFifo.h"
 #include "VoiceEnhancer.h"
 #include <memory>
@@ -126,6 +127,7 @@ public:
                               APO_CONNECTION_DESCRIPTOR **ppInputConnections,
                               UINT32 u32NumOutputConnections, APO_CONNECTION_DESCRIPTOR **ppOutputConnections);
 
+    STDMETHOD(UnlockForProcess)() override;
     STDMETHOD(Initialize)(UINT32 cbDataSize, BYTE *pbyData);
 
     // IAudioSystemEffects2
@@ -156,7 +158,7 @@ public:
     STDMETHOD(GetControllableSystemEffectsList)(
         _Outptr_result_buffer_maybenull_(*numEffects) AUDIO_SYSTEMEFFECT **effects, _Out_ UINT *numEffects, _In_opt_ HANDLE event) override;
 
-    STDMETHODIMP SetAudioSystemEffectState(GUID, AUDIO_SYSTEMEFFECT_STATE) override { return S_OK; }
+    STDMETHODIMP SetAudioSystemEffectState(GUID, AUDIO_SYSTEMEFFECT_STATE) override { return E_NOTIMPL; }
 
     // IAudioProcessingObjectNotifications
     STDMETHOD(GetApoNotificationRegistrationInfo)(_Out_writes_(*count) APO_NOTIFICATION_DESCRIPTOR **apoNotifications, _Out_ DWORD *count) override;
@@ -181,15 +183,14 @@ private:
     {
         kMatched,
         kNoReference,
-        kOutOfWindow,
-        kConcurrentWrite
+        kOutOfWindow
     };
 
     // Helper methods for LockForProcess
     HRESULT ValidateAndSetupFormats(
         APO_CONNECTION_DESCRIPTOR **ppInputConnections,
         APO_CONNECTION_DESCRIPTOR **ppOutputConnections);
-    void InitializeProcessingBuffers();
+    void InitializeProcessingBuffers(UINT32 maxCaptureFrames);
     void InitializeSpeexProcessors();
     void InitializeRenderReferenceProcessors();
     void InitializeRnnoiseProcessors();
@@ -206,11 +207,9 @@ private:
     // Helper method for APOProcess
     bool HasRealtimeScratchCapacity(UINT32 frames) const;
     void WriteSilentOutput(APO_CONNECTION_PROPERTY *outputConnection, void *outputBuffer, UINT32 frames) const;
-    void WriteBypassOutput(void *outputBuffer, UINT32 frames) const;
     APO_BUFFER_FLAGS WriteProcessedOutput(void *outputBuffer,
                                           UINT32 frames,
-                                          UINT64 inputQpc,
-                                          APO_BUFFER_FLAGS outputBufferFlags);
+                                          UINT64 inputQpc);
     void ProcessSpeexFrame(std::vector<float> &captureFrameScratch, UINT64 captureQpc);
     bool PrepareRnnoiseInput(std::vector<float> &captureFrameScratch);
     void RunRnnoiseFrame();
@@ -218,7 +217,10 @@ private:
     void ProcessRnnoiseFrame(std::vector<float> &captureFrameScratch);
 
     CComPtr<IAudioProcessingObjectLoggingService> m_apoLoggingService;
+    AecDiagnostics m_stats;
     SampleFifo m_outputFifo;
+    UINT32 m_maxRenderFrames = 0;
+    HNSTIME m_latency = 0;
     std::vector<float> m_renderScratch;
     std::vector<float> m_renderResampledScratch;
     std::vector<float> m_renderAssemblyScratch;
@@ -244,11 +246,15 @@ private:
 
     std::vector<float> m_renderReferenceRing;
     std::vector<UINT64> m_renderReferenceQpc;
-    std::unique_ptr<std::atomic<uint32_t>[]> m_renderReferenceSequence;
+    // AcceptInput owns the write cursor, APOProcess owns the read cursor.
+    // The producer can invalidate a discontinuous prefix but never overwrite an unread slot.
+    std::atomic<uint64_t> m_renderReferenceReadCounter{0};
+    std::atomic<uint64_t> m_renderReferenceValidFrom{0};
     std::atomic<uint64_t> m_renderReferenceWriteCounter{0};
     size_t m_renderReferenceSlotCount = 0;
     size_t m_renderAssemblyCount = 0;
     size_t m_captureAssemblyCount = 0;
+    UINT64 m_nextRenderQpc = 0;
     UINT64 m_renderAssemblyStartQpc = 0;
     UINT64 m_captureAssemblyStartQpc = 0;
     UINT64 m_qpcTicksPerSecond = 0;

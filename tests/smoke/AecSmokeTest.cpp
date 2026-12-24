@@ -377,6 +377,8 @@ namespace
         APO_CONNECTION_DESCRIPTOR *outputs[] = {&outputDesc};
         CHECK_HR(apoConfig->LockForProcess(1, inputs, 1, outputs));
 
+        HNSTIME latency = 0;
+        CHECK_HR(apo->GetLatency(&latency));
         LARGE_INTEGER frequency = {};
         LARGE_INTEGER now = {};
         QueryPerformanceFrequency(&frequency);
@@ -393,6 +395,8 @@ namespace
 
         output.assign(capture.size(), 0.0f);
         const size_t periods = capture.size() / capturePeriod;
+        UINT64 totalTicks = 0;
+        UINT64 worstTicks = 0;
         for (size_t p = 0; p < periods; ++p)
         {
             const size_t renderFirst = p * renderPeriod;
@@ -423,7 +427,13 @@ namespace
                                    APO_CONNECTION_PROPERTY_V2_SIGNATURE};
             outputProp.u64QPCTime = qpc;
 
+            LARGE_INTEGER start, end;
+            QueryPerformanceCounter(&start);
             apoRt->APOProcess(1, inputProps, 1, outputProps);
+            QueryPerformanceCounter(&end);
+            const UINT64 elapsed = end.QuadPart - start.QuadPart;
+            totalTicks += elapsed;
+            worstTicks = (std::max)(worstTicks, elapsed);
             if (outputProp.property.u32ValidFrameCount != capturePeriod)
             {
                 fprintf(stderr, "  APOProcess returned %u frames, expected %u\n",
@@ -433,6 +443,9 @@ namespace
             std::copy_n(outputBuffer.begin(), capturePeriod, output.begin() + captureFirst);
         }
 
+        const double us = 1.0e6 / static_cast<double>(ticksPerSecond);
+        printf("%-28s %8.2f %8.1f %9.1f ", scenario.name, static_cast<double>(latency) / 10000.0,
+               us * totalTicks / periods, us * worstTicks);
         CHECK_HR(apoConfig->UnlockForProcess());
         CHECK_HR(auxConfig->RemoveAuxiliaryInput(kAuxInputId));
         return S_OK;
@@ -512,7 +525,7 @@ int wmain(int argc, wchar_t **argv)
         {"double-talk", 40, 0, 48000, 480, true, true, true, kModeCommunications},
     };
 
-    printf("%-28s %10s %12s %10s %10s\n", "scenario", "ERLE(dB)", "near(dB)", "corrNear", "corrEcho");
+    printf("%-28s %8s %8s %9s %10s %12s %10s %10s\n", "scenario", "delay-ms", "mean-us", "max-us", "ERLE(dB)", "near(dB)", "corrNear", "corrEcho");
 
     double controlErle48k = 0.0;
     double controlErle16k = 0.0;
@@ -559,6 +572,15 @@ int wmain(int argc, wchar_t **argv)
             WriteWavFloat(outputDir + L"\\double-talk-input.wav", capture, scenario.captureRateHz);
         }
 
+        if (scenario.mode == kModeRaw)
+        {
+            const size_t processed = capture.size() / scenario.periodFrames * scenario.periodFrames;
+            const bool bypass = std::equal(capture.begin(), capture.begin() + processed, output.begin());
+            printf("RAW passthrough %s\n", bypass ? "PASS" : "FAIL");
+            allRan = allRan && bypass;
+            continue;
+        }
+
         const size_t warmup = static_cast<size_t>(kWarmupSeconds * scenario.captureRateHz);
         const size_t maxLag = static_cast<size_t>(scenario.captureRateHz / 20);
         double erleDb = 0.0;
@@ -579,7 +601,7 @@ int wmain(int argc, wchar_t **argv)
             }
         }
 
-        printf("%-28s %10.1f %12.1f %10.2f %10.2f\n", scenario.name, erleDb, nearLevelDb, nearCorrelation,
+        printf("%10.1f %12.1f %10.2f %10.2f\n", erleDb, nearLevelDb, nearCorrelation,
                echoCorrelation);
 
         if (!scenario.feedReference && scenario.farEnd)

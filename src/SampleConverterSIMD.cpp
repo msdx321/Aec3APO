@@ -142,30 +142,15 @@ namespace AudioSampleConverter
         //
         void ExtractStereoToMono_Float_AVX2(const float *input, float *output, size_t frames)
         {
-            const __m256 half = _mm256_set1_ps(0.5f);
+            const __m128 half = _mm_set1_ps(0.5f);
 
             size_t i = 0;
             for (; i + 3 < frames; i += 4)
             {
-                // Load 8 floats: [L0 R0 L1 R1 L2 R2 L3 R3]
-                __m256 stereo = _mm256_loadu_ps(input + i * 2);
-
-                // Shuffle and permute to separate L and R channels
-                __m256 shuffled = _mm256_shuffle_ps(stereo, stereo, _MM_SHUFFLE(3, 1, 2, 0));
-                __m256 temp = _mm256_permute2f128_ps(shuffled, shuffled, 0x01);
-                __m256 left = _mm256_shuffle_ps(shuffled, temp, _MM_SHUFFLE(2, 0, 2, 0));
-                __m256 right = _mm256_shuffle_ps(shuffled, temp, _MM_SHUFFLE(3, 1, 3, 1));
-
-                // Average: (L + R) * 0.5
-                __m256 avg = _mm256_mul_ps(_mm256_add_ps(left, right), half);
-
-                // Extract and store 4 mono samples
-                float temp_out[8];
-                _mm256_storeu_ps(temp_out, avg);
-                output[i] = temp_out[0];
-                output[i + 1] = temp_out[1];
-                output[i + 2] = temp_out[4];
-                output[i + 3] = temp_out[5];
+                const __m256 stereo = _mm256_loadu_ps(input + i * 2);
+                const __m128 pairs = _mm_hadd_ps(_mm256_castps256_ps128(stereo),
+                                                 _mm256_extractf128_ps(stereo, 1));
+                _mm_storeu_ps(output + i, _mm_mul_ps(pairs, half));
             }
 
             for (; i < frames; ++i)
