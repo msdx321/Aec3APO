@@ -1,19 +1,13 @@
-//
-// LiveAecCheck.cpp
-//
-// Live acoustic check for the installed APO. Plays far-end speech on the default
-// communications render endpoint while recording the default communications capture
-// endpoint, once with the Communications category (Windows attaches the render
-// loopback to the AEC APO) and once with the default category (no loopback, so no
-// echo cancellation). Comparing the recorded echo level shows whether AEC runs in
-// the real audio engine.
-//
+// Compare communications processing and RAW capture at the same playback level.
+// Report the actual Windows effects and clock skew for each run.
 
 #include <windows.h>
 #include <atlbase.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
 #include <functiondiscoverykeys_devpkey.h>
+
+#include "../../installer/StreamEffects.h"
 
 #include <algorithm>
 #include <cmath>
@@ -56,7 +50,7 @@ namespace
         return false;
     }
 
-    void WriteWavFloat(const std::wstring &path, const std::vector<float> &samples)
+    bool WriteWavFloat(const std::wstring &path, const std::vector<float> &samples)
     {
         std::ofstream file(path, std::ios::binary);
         const uint32_t dataBytes = static_cast<uint32_t>(samples.size() * sizeof(float));
@@ -81,6 +75,8 @@ namespace
         file.write("data", 4);
         file.write(reinterpret_cast<const char *>(&dataBytes), 4);
         file.write(reinterpret_cast<const char *>(samples.data()), dataBytes);
+        file.close();
+        return !file.fail();
     }
 
     std::wstring FriendlyName(IMMDevice *device)
@@ -121,9 +117,49 @@ namespace
         }                                                                                           \
     } while (0)
 
+    // Fit device position against QPC over the whole run. A single pair of
+    // positions can be off by a full engine period on USB audio devices.
+    struct ClockSpan
+    {
+        CComPtr<IAudioClock> clock;
+        UINT64 frequency = 0, firstPosition = 0, firstTimestamp = 0;
+        double count = 0, sumX = 0, sumY = 0, sumXX = 0, sumXY = 0;
+
+        void Begin(IAudioClient *client)
+        {
+            if (SUCCEEDED(client->GetService(IID_PPV_ARGS(&clock))))
+                clock->GetFrequency(&frequency);
+        }
+
+        void Sample()
+        {
+            UINT64 position = 0, timestamp = 0;
+            if (!frequency || clock->GetPosition(&position, &timestamp) != S_OK) return;
+            if (!count)
+            {
+                firstPosition = position;
+                firstTimestamp = timestamp;
+            }
+            if (timestamp < firstTimestamp || position < firstPosition) return;
+            const double x = static_cast<double>(timestamp - firstTimestamp) / 1.0e7;
+            const double y = static_cast<double>(position - firstPosition) / static_cast<double>(frequency);
+            ++count;
+            sumX += x;
+            sumY += y;
+            sumXX += x * x;
+            sumXY += x * y;
+        }
+
+        double Rate() const
+        {
+            const double denominator = count * sumXX - sumX * sumX;
+            return denominator > 0 ? (count * sumXY - sumX * sumY) / denominator : 0;
+        }
+    };
+
     HRESULT RunSession(IMMDevice *renderDevice,
                        IMMDevice *captureDevice,
-                       AUDIO_STREAM_CATEGORY category,
+                       bool raw,
                        const std::vector<float> &farSpeech,
                        std::vector<float> &recorded)
     {
@@ -135,13 +171,15 @@ namespace
                                          reinterpret_cast<void **>(&captureClient)));
         AudioClientProperties properties = {};
         properties.cbSize = sizeof(properties);
-        properties.eCategory = category;
+        properties.eCategory = AudioCategory_Communications;
+        properties.Options = raw ? AUDCLNT_STREAMOPTIONS_RAW : AUDCLNT_STREAMOPTIONS_NONE;
         CHECK_HR(captureClient->SetClientProperties(&properties));
         CHECK_HR(captureClient->Initialize(AUDCLNT_SHAREMODE_SHARED, convertFlags, kBufferDuration, 0, &format, nullptr));
 
         CComPtr<IAudioClient2> renderClient;
         CHECK_HR(renderDevice->Activate(__uuidof(IAudioClient2), CLSCTX_ALL, nullptr,
                                         reinterpret_cast<void **>(&renderClient)));
+        properties.Options = AUDCLNT_STREAMOPTIONS_NONE;
         CHECK_HR(renderClient->SetClientProperties(&properties));
         CHECK_HR(renderClient->Initialize(AUDCLNT_SHAREMODE_SHARED, convertFlags, kBufferDuration * 5, 0, &format, nullptr));
 
@@ -160,8 +198,23 @@ namespace
 
         CHECK_HR(captureClient->Start());
         CHECK_HR(renderClient->Start());
+        ClockSpan mic, speaker;
+        bool started = false;
+        const ULONGLONG deadline = GetTickCount64() + farSpeech.size() * 1000 / kSampleRateHz + 5000;
         while (recorded.size() < farSpeech.size() + tail)
         {
+            if (GetTickCount64() > deadline) return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+            if (!started && recorded.size() >= kSampleRateHz)
+            {
+                mic.Begin(captureClient);
+                speaker.Begin(renderClient);
+                started = true;
+            }
+            if (started)
+            {
+                mic.Sample();
+                speaker.Sample();
+            }
             UINT32 padding = 0;
             CHECK_HR(renderClient->GetCurrentPadding(&padding));
             const UINT32 writable = renderBufferFrames - padding;
@@ -196,6 +249,18 @@ namespace
             Sleep(5);
         }
 
+        const double micRate = mic.Rate();
+        const double speakerRate = speaker.Rate();
+        if (micRate && speakerRate)
+            wprintf(L"  Estimated capture/render clock skew %+.1f ppm\n", 1.0e6 * (micRate / speakerRate - 1.0));
+        StreamEffects::Effects effects;
+        const HRESULT query = StreamEffects::Query(captureClient, effects);
+        if (SUCCEEDED(query))
+            wprintf(L"  Windows reports AEC %s, noise suppression %s\n", effects.aec ? L"on" : L"off",
+                    effects.noiseSuppression ? L"on" : L"off");
+        else wprintf(L"  Effects unavailable (0x%08lX)\n", static_cast<DWORD>(query));
+        CComHeapPtr<wchar_t> id;
+        if (SUCCEEDED(captureDevice->GetId(&id))) StreamEffects::PrintCounters(id);
         renderClient->Stop();
         captureClient->Stop();
         return S_OK;
@@ -223,7 +288,7 @@ int wmain(int argc, wchar_t **argv)
     }
 
     std::vector<float> farSpeech;
-    if (!ReadWavMono16(argv[1], farSpeech))
+    if (!ReadWavMono16(argv[1], farSpeech) || farSpeech.size() <= kWarmupSeconds * kSampleRateHz)
     {
         fprintf(stderr, "Could not read far-end speech.\n");
         return 2;
@@ -250,29 +315,40 @@ int wmain(int argc, wchar_t **argv)
     struct Run
     {
         const wchar_t *name;
-        AUDIO_STREAM_CATEGORY category;
+        bool raw;
         double levelDb;
     } runs[] = {
-        {L"communications", AudioCategory_Communications, 0.0},
-        {L"default", AudioCategory_Other, 0.0},
+        {L"communications", false, 0.0},
+        {L"raw", true, 0.0},
     };
 
     const size_t begin = static_cast<size_t>(kWarmupSeconds * kSampleRateHz);
     for (Run &run : runs)
     {
         std::vector<float> recorded;
-        if (FAILED(RunSession(renderDevice, captureDevice, run.category, farSpeech, recorded)))
+        if (FAILED(RunSession(renderDevice, captureDevice, run.raw, farSpeech, recorded)))
         {
             wprintf(L"%s session failed\n", run.name);
             return 1;
         }
-        WriteWavFloat(outputDir + L"\\live-" + run.name + L".wav", recorded);
+        if (!WriteWavFloat(outputDir + L"\\live-" + run.name + L".wav", recorded))
+        {
+            fwprintf(stderr, L"Could not write %s recording to %s\n", run.name, outputDir.c_str());
+            return 1;
+        }
         run.levelDb = RmsDb(recorded, begin, farSpeech.size());
         wprintf(L"%-15s echo level %.1f dBFS (%zu frames recorded)\n", run.name, run.levelDb, recorded.size());
+        wprintf(L"  Recorded level per second (dBFS)");
+        for (size_t i = 0; i + kSampleRateHz <= farSpeech.size(); i += kSampleRateHz)
+            wprintf(L" %.1f", RmsDb(recorded, i, i + kSampleRateHz));
+        wprintf(L"\n");
         Sleep(1000);
     }
 
-    wprintf(L"Echo reduction of communications vs default: %.1f dB\n", runs[1].levelDb - runs[0].levelDb);
+    wprintf(L"Recorded level reduction of communications vs RAW: %.1f dB\n", runs[1].levelDb - runs[0].levelDb);
+    captureDevice.Release();
+    renderDevice.Release();
+    enumerator.Release();
     CoUninitialize();
     return 0;
 }

@@ -3,7 +3,8 @@ param(
     [string]$Platform = "x64",
     [string]$RepoRoot = (Join-Path $PSScriptRoot "..\.."),
     [string]$DllPath,
-    [string]$OutputDir
+    [string]$OutputDir,
+    [switch]$Live
 )
 
 $ErrorActionPreference = "Stop"
@@ -15,7 +16,7 @@ if (-not $DllPath) {
 if (-not $OutputDir) {
     $OutputDir = Join-Path $RepoRoot "build\smoke"
 }
-if (-not (Test-Path -LiteralPath $DllPath)) {
+if (-not $Live -and -not (Test-Path -LiteralPath $DllPath)) {
     throw "Built DLL not found: $DllPath. Build $Configuration|$Platform first or pass -DllPath."
 }
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
@@ -59,6 +60,22 @@ function New-SpeechWav {
 }
 
 $farWav = Join-Path $OutputDir "far-speech.wav"
+if ($Live) {
+    if (-not (Test-Path -LiteralPath $farWav)) {
+        throw "Run the offline smoke check first to prepare $farWav."
+    }
+    $liveDir = New-Item -ItemType Directory -Path (Join-Path $OutputDir ("live-" + (Get-Date -Format yyyyMMdd-HHmmss)))
+    $vcvars = Find-VcVars
+    $source = Join-Path $PSScriptRoot "LiveAecCheck.cpp"
+    $exe = Join-Path $OutputDir "LiveAecCheck.exe"
+    $compile = "`"$vcvars`" >nul 2>&1 && cl /nologo /std:c++20 /EHsc /O2 /W4 /WX /DUNICODE /D_UNICODE /DNOMINMAX " +
+        "/Fo`"$OutputDir\\`" /Fe`"$exe`" `"$source`" ole32.lib propsys.lib"
+    cmd /c $compile
+    if ($LASTEXITCODE -ne 0) { throw "Failed to build the live check." }
+    Write-Host "Playing speech twice and recording the communications microphone to $($liveDir.FullName)"
+    & $exe $farWav $liveDir.FullName | Tee-Object -FilePath (Join-Path $liveDir.FullName "result.txt")
+    exit $LASTEXITCODE
+}
 $nearWav = Join-Path $OutputDir "near-speech.wav"
 New-SpeechWav -Path $farWav -Voice "Microsoft David Desktop" -Text ("The match starts in thirty seconds. Grab the long range rifle and hold the north tower. " +
     "If they push through the canal, fall back to the bridge and wait for the second squad. " +
