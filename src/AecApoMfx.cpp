@@ -490,7 +490,7 @@ void CAecApoMFX::ProcessCaptureFrame(const float *frameData, UINT64 captureFrame
 
     ++m_stats.data->captureFrames;
     std::copy_n(frameData, m_frameSize, m_captureFrameScratch.data());
-    ProcessSpeexFrame(m_captureFrameScratch, captureFrameQpc);
+    ProcessSpeexFrame(frameData, captureFrameQpc);
     ProcessRnnoiseFrame(m_captureFrameScratch);
     m_voiceEnhancer.Process(m_captureFrameScratch.data(), m_frameSize);
     m_outputFifo.Push(m_captureFrameScratch.data(), m_frameSize);
@@ -610,7 +610,7 @@ CAecApoMFX::ReferenceLookupStatus CAecApoMFX::TryGetRenderReferenceFrame(UINT64 
     return ReferenceLookupStatus::kMatched;
 }
 
-void CAecApoMFX::ProcessSpeexFrame(std::vector<float> &captureFrameScratch, UINT64 captureQpc)
+void CAecApoMFX::ProcessSpeexFrame(const float *microphone, UINT64 captureQpc)
 {
     if (!m_speexState)
     {
@@ -618,22 +618,32 @@ void CAecApoMFX::ProcessSpeexFrame(std::vector<float> &captureFrameScratch, UINT
     }
 
     const size_t frameSize = m_frameSize;
+    auto &captureFrameScratch = m_captureFrameScratch;
     std::vector<float> &renderFrameScratch = m_speexRenderFrameScratch;
     std::vector<int16_t> &speexMic16 = m_speexMic16;
     std::vector<int16_t> &speexRef16 = m_speexRef16;
     std::vector<int16_t> &speexOut16 = m_speexOut16;
 
-    switch (TryGetRenderReferenceFrame(captureQpc, renderFrameScratch.data(), frameSize))
+    const auto status = TryGetRenderReferenceFrame(captureQpc, renderFrameScratch.data(), frameSize);
+    if (status == ReferenceLookupStatus::kMatched)
     {
-    case ReferenceLookupStatus::kNoReference:
-        ++m_stats.data->missing;
-        return;
-    case ReferenceLookupStatus::kOutOfWindow:
-        ++m_stats.data->outOfWindow;
-        return;
-    case ReferenceLookupStatus::kMatched:
         ++m_stats.data->matched;
-        break;
+        m_tailFrames = kFilterTailMultiplier;
+    }
+    else
+    {
+        if (status == ReferenceLookupStatus::kNoReference) ++m_stats.data->missing;
+        else ++m_stats.data->outOfWindow;
+
+        // A short playback stream may close before its echo reaches the mic.
+        // Drain the filter with silence instead of freezing its delay line.
+        if (!m_tailFrames)
+        {
+            if (m_onset) m_onset->Process(nullptr, microphone, captureFrameScratch.data());
+            return;
+        }
+        --m_tailFrames;
+        std::fill(renderFrameScratch.begin(), renderFrameScratch.end(), 0.0f);
     }
 
     if (AudioSampleConverter::kUseAvx2)
@@ -662,6 +672,7 @@ void CAecApoMFX::ProcessSpeexFrame(std::vector<float> &captureFrameScratch, UINT
         std::transform(speexOut16.begin(), speexOut16.end(), captureFrameScratch.begin(),
                        AudioSampleConverter::ConverterTraits<int16_t>::ToFloat);
     }
+    if (m_onset) m_onset->Process(renderFrameScratch.data(), microphone, captureFrameScratch.data());
 }
 
 bool CAecApoMFX::PrepareRnnoiseInput(std::vector<float> &captureFrameScratch)
@@ -880,6 +891,11 @@ void CAecApoMFX::InitializeSpeexProcessors()
     m_speexMic16.assign(m_frameSize, 0);
     m_speexRef16.assign(m_frameSize, 0);
     m_speexOut16.assign(m_frameSize, 0);
+    // Keep the original chain for resampled capture. The extra correction
+    // reduced steady-state suppression at 16 kHz.
+    m_onset = m_hasAuxiliaryInput && m_frameSize == OnsetEchoCanceller::kFrameSize
+        ? std::make_unique<OnsetEchoCanceller>() : nullptr;
+    m_tailFrames = 0;
     m_speexRenderFrameScratch.assign(m_frameSize, 0.0f);
 }
 

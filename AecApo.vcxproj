@@ -159,6 +159,7 @@ cmake --build "$(ProjectDir)build\speexdsp" --config $(Configuration)
   <ItemGroup>
     <ClCompile Include="src\AecApoDll.cpp" />
     <ClCompile Include="src\AecApoMFX.cpp" />
+    <ClCompile Include="src\OnsetEchoCanceller.cpp" />
     <ClCompile Include="src\SampleConverterSIMD.cpp">
       <EnableEnhancedInstructionSet Condition="'$(Platform)'=='x64'">AdvancedVectorExtensions2</EnableEnhancedInstructionSet>
     </ClCompile>
@@ -178,6 +179,7 @@ cmake --build "$(ProjectDir)build\speexdsp" --config $(Configuration)
   <ItemGroup>
     <ClInclude Exclude="@(ClInclude)" Include="src\AecApo.h" />
     <ClInclude Exclude="@(ClInclude)" Include="src\AecDiagnostics.h" />
+    <ClInclude Exclude="@(ClInclude)" Include="src\OnsetEchoCanceller.h" />
     <ClInclude Exclude="@(ClInclude)" Include="src\AecApoHsa.h" />
     <ClInclude Exclude="@(ClInclude)" Include="src\SampleConverter.h" />
     <ClInclude Exclude="@(ClInclude)" Include="src\SampleConverterSIMD.h" />

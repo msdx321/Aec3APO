@@ -20,6 +20,7 @@
 #include <atomic>
 
 #include "AecDiagnostics.h"
+#include "OnsetEchoCanceller.h"
 #include "SampleFifo.h"
 #include "VoiceEnhancer.h"
 #include <memory>
@@ -210,7 +211,7 @@ private:
     APO_BUFFER_FLAGS WriteProcessedOutput(void *outputBuffer,
                                           UINT32 frames,
                                           UINT64 inputQpc);
-    void ProcessSpeexFrame(std::vector<float> &captureFrameScratch, UINT64 captureQpc);
+    void ProcessSpeexFrame(const float *microphone, UINT64 captureQpc);
     bool PrepareRnnoiseInput(std::vector<float> &captureFrameScratch);
     void RunRnnoiseFrame();
     void CopyRnnoiseOutputToCapture(std::vector<float> &captureFrameScratch);
@@ -230,6 +231,8 @@ private:
     std::vector<float> m_captureFrameScratch;
     std::vector<float> m_outputScratch;
     SpeexRAII::EchoStatePtr m_speexState;
+    std::unique_ptr<OnsetEchoCanceller> m_onset;
+    int m_tailFrames = 0;
     SpeexResamplerRAII::ResamplerStatePtr m_renderResampler;
     UINT64 m_renderResamplerLatencyQpc = 0;
     std::vector<int16_t> m_speexMic16;

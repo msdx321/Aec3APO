@@ -48,9 +48,11 @@ Windows reports effects across all providers. Look for **Aec3Apo Communications*
 
 ## Audio pipeline
 
-The APO processes Default, Communications, and Speech modes. It accepts up to 16 input channels at 8, 16, 32, or 48 kHz. A bounded queue pairs each 10 ms capture frame with an unused render reference near its timestamp. A playback gap resets reference assembly. If no reference is available within 120 ms of the target, that frame skips echo cancellation.
+The APO processes Default, Communications, and Speech modes. It accepts up to 16 input channels at 8, 16, 32, or 48 kHz. A bounded queue pairs each 10 ms capture frame with an unused render reference within 120 ms of the target timestamp. A playback gap resets reference assembly. When references stop, the APO feeds silence to the 300 ms SpeexDSP filter until the echo tail drains, then skips echo cancellation.
 
-SpeexDSP uses a 300 ms adaptive filter. RNNoise suppresses noise at 48 kHz, followed by causal voice equalization and compression. The APO reports 30 ms of processing latency at 48 kHz, plus resampling delay at other rates. RAW bypasses all processing and reports zero latency.
+For 48 kHz capture, an extra stage looks for delayed copies of the speaker signal left in the SpeexDSP output at playback start and on sudden bursts. It subtracts only strongly correlated components and pauses for 300 ms on signs of near-end speech. It adds no buffering and leaves the adaptive filter's learning unchanged.
+
+RNNoise suppresses noise at 48 kHz, followed by causal voice equalization and compression. The APO reports 30 ms of processing latency at 48 kHz, plus resampling delay at other rates. RAW bypasses all processing and reports zero latency.
 
 ## Smoke checks
 
