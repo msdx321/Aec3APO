@@ -45,9 +45,9 @@ function Build-EndpointFxTool {
     $source = Join-Path $PSScriptRoot "AecEndpointFx.cpp"
     $exe = Join-Path $OutputDir "AecEndpointFx.exe"
     $vcvars = Find-VcVars
-    $compile = "`"$vcvars`" >nul 2>&1 && cl /nologo /std:c++20 /EHsc /O2 /W4 /WX /DUNICODE /D_UNICODE /DNOMINMAX " +
-        "/Fo`"$OutputDir\\`" /Fe`"$exe`" `"$source`" ole32.lib propsys.lib"
-    cmd /c $compile | Out-Null
+    $compile = "`"$vcvars`" >nul 2>&1 && cl /nologo /std:c++20 /EHsc /O2 /MT /W4 /WX /DUNICODE /D_UNICODE /DNOMINMAX " +
+        "/Fo`"$OutputDir\\`" /Fe`"$exe`" `"$source`" ole32.lib propsys.lib advapi32.lib"
+    cmd /c $compile | Out-Host
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to build $source."
     }

@@ -45,25 +45,6 @@ HKR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"MaxInstan
 HKR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"NumAPOInterfaces",%REG_DWORD%,1
 HKR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"APOInterface0",,"{FD7F2B29-24D0-4B5C-B177-592C39F9CA10}"
 
-; Machine-wide COM and APO registration. Endpoints that list this APO as their mode
-; effect (see AecEndpointFx) resolve it here; the device-scoped keys above only serve
-; the effect pack.
-HKCR,CLSID\%AEC_EFFECTPACK_FX_MODE_CLSID%,,,%APO_MFX_FriendlyName%
-HKCR,CLSID\%AEC_EFFECTPACK_FX_MODE_CLSID%\InProcServer32,,%REG_EXPAND_SZ%,%13%\AecApo.dll
-HKCR,CLSID\%AEC_EFFECTPACK_FX_MODE_CLSID%\InProcServer32,ThreadingModel,,"Both"
-HKCR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"FriendlyName",,%APO_MFX_FriendlyName%
-HKCR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"Copyright",,%Copyright%
-HKCR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"MajorVersion",%REG_DWORD%,1
-HKCR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"MinorVersion",%REG_DWORD%,1
-HKCR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"Flags", %REG_DWORD%,%APO_FLAG_AEC%
-HKCR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"MinInputConnections",%REG_DWORD%,1
-HKCR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"MaxInputConnections",%REG_DWORD%,1
-HKCR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"MinOutputConnections",%REG_DWORD%,1
-HKCR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"MaxOutputConnections",%REG_DWORD%,1
-HKCR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"MaxInstances",%REG_DWORD%,0xffffffff
-HKCR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"NumAPOInterfaces",%REG_DWORD%,1
-HKCR,AudioEngine\AudioProcessingObjects\%AEC_EFFECTPACK_FX_MODE_CLSID%,"APOInterface0",,"{FD7F2B29-24D0-4B5C-B177-592C39F9CA10}"
-
 ; Friendly Name
 HKR,,FriendlyName,,%Apo.ComponentDesc%
 
@@ -82,7 +63,7 @@ HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties\FX\0\%AEC_EFFECTPACK_APO_
 HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties\FX\0\%AEC_EFFECTPACK_APO_MFX_CONTEXT%\User
 HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties,%PKEY_FX_ModeEffectClsid%,,%AEC_EFFECTPACK_FX_MODE_CLSID%
 HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties,%PKEY_CompositeFX_ModeEffectClsid%,%REG_MULTI_SZ%,%AEC_EFFECTPACK_FX_MODE_CLSID%
-HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties,%PKEY_MFX_ProcessingModes_Supported_For_Streaming%,%REG_MULTI_SZ%,%AUDIO_SIGNALPROCESSINGMODE_DEFAULT%,%AUDIO_SIGNALPROCESSINGMODE_COMMUNICATIONS%,%AUDIO_SIGNALPROCESSINGMODE_SPEECH%,%AUDIO_SIGNALPROCESSINGMODE_RAW%
+HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties,%PKEY_MFX_ProcessingModes_Supported_For_Streaming%,%REG_MULTI_SZ%,%AUDIO_SIGNALPROCESSINGMODE_DEFAULT%,%AUDIO_SIGNALPROCESSINGMODE_COMMUNICATIONS%,%AUDIO_SIGNALPROCESSINGMODE_SPEECH%
 HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties,%PKEY_FX_ExcludeForHWIDs%,%REG_MULTI_SZ%,"ROOT\*","*VirtualAudio*","*Virtual_Audio*"
 
 HKR,Classes\CLSID\%HSA_COM_CLASS_CLSID%,,,%HSA_FriendlyName%
@@ -157,7 +138,6 @@ PKEY_MFX_AEC_Effect_State                                = "{2ED8DC96-F805-4AFA-
 AUDIO_SIGNALPROCESSINGMODE_DEFAULT                       = "{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}"
 AUDIO_SIGNALPROCESSINGMODE_COMMUNICATIONS                = "{98951333-B9CD-48B1-A0A3-FF40682D73F7}"
 AUDIO_SIGNALPROCESSINGMODE_SPEECH                        = "{FC1CFC9B-B9D6-4CFA-B5E0-4BB2166878B2}"
-AUDIO_SIGNALPROCESSINGMODE_RAW                           = "{9E90EA20-B493-4FD1-A1A8-7E1361A956CF}"
 
 ; reg type strings
 REG_SZ                      = 0x00000000 ; FLG_ADDREG_TYPE_SZ

@@ -175,14 +175,14 @@ if (Test-Path -LiteralPath $ExtensionInfPath) {
 }
 
 # Detach the APO from every capture endpoint before its DLL goes away, then drop the
-# machine-wide registration the component INF added.
+# machine-wide registration used by direct attachment.
 $apoClsid = $null
 if (Test-Path -LiteralPath $InfPath) {
     $apoClsid = Get-InfStringValue -Path $InfPath -Name "AEC_EFFECTPACK_FX_MODE_CLSID"
     $endpointFx = Build-EndpointFxTool -OutputDir (Join-Path $PSScriptRoot "..\build\installer")
     & $endpointFx clear all $apoClsid
     if ($LASTEXITCODE -ne 0) {
-        Write-Warning "Could not detach the APO from every capture endpoint."
+        throw "Could not detach the APO from every capture endpoint. Keeping the driver for recovery."
     }
 }
 
@@ -221,14 +221,6 @@ if ($extensionId) {
         ForEach-Object { & pnputil /remove-device $_.InstanceId }
 }
 
-if ($apoClsid) {
-    foreach ($key in @("HKLM:\SOFTWARE\Classes\CLSID\$apoClsid", "HKLM:\SOFTWARE\Classes\AudioEngine\AudioProcessingObjects\$apoClsid")) {
-        if (Test-Path -LiteralPath $key) {
-            Remove-Item -LiteralPath $key -Recurse -Force
-        }
-    }
-}
-
 $storesToClean = @(
     @{ Name = "My"; Location = "CurrentUser" },
     @{ Name = "Root"; Location = $TrustStore },
@@ -239,5 +231,4 @@ foreach ($entry in $storesToClean) {
     Remove-CertificatesFromStore -StoreName $entry.Name -StoreLocation $entry.Location -Subject $CertSubject
 }
 
-Restart-Service Audiosrv -Force
-Restart-Service AudioEndpointBuilder -Force
+Restart-Service AudioEndpointBuilder -Force -ErrorAction Stop

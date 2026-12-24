@@ -325,11 +325,11 @@ Remove-OldDriverPackages -OriginalName (Split-Path $ExtensionInfPath -Leaf) -Kee
 # is not attached twice.
 $apoClsid = Get-InfStringValue -Path $InfPath -Name "AEC_EFFECTPACK_FX_MODE_CLSID"
 $endpointFx = Build-EndpointFxTool -OutputDir (Join-Path $BuildRoot "build\installer")
-Invoke-NativeCommand -FilePath $endpointFx -ArgumentList @("clear", "all", $apoClsid)
 if ($AttachToMicrophone) {
     $targetEndpoint = if ($EndpointId) { $EndpointId } else { "default" }
     Invoke-NativeCommand -FilePath $endpointFx -ArgumentList @("set", $targetEndpoint, $apoClsid)
+} else {
+    Invoke-NativeCommand -FilePath $endpointFx -ArgumentList @("clear", "all", $apoClsid)
 }
 
-Restart-Service Audiosrv -Force
-Restart-Service AudioEndpointBuilder -Force
+Restart-Service AudioEndpointBuilder -Force -ErrorAction Stop

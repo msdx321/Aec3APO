@@ -9,9 +9,9 @@ DriverVer = 10/10/2026,16.18.16.482
 CatalogFile = aec3apo.cat
 
 [Manufacturer]
-%MfgName% = Aec3ApoExt,NTamd64
+%MfgName% = Aec3ApoExt,NTamd64.10.0...26100
 
-[Aec3ApoExt.NTamd64]
+[Aec3ApoExt.NTamd64.10.0...26100]
 %Ext.DeviceDesc% = Aec3ApoExt_Install,COMPUTER\Generic
 
 [Aec3ApoExt_Install]
