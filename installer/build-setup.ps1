@@ -108,6 +108,8 @@ Invoke-Checked -FilePath $signtool -ArgumentList ($signArgs + @((Join-Path $stag
 [IO.File]::WriteAllBytes((Join-Path $stage "aec3apo_test.cer"), $certificate.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
 
 # Version resource from the stamped component INF.
+$endpointTool = Build-EndpointFxTool -OutputDir $OutputDir
+Copy-Item -LiteralPath $endpointTool -Destination $stage
 $driverVer = Get-InfStringValue -Path $componentInf -Name "DriverVer" -Unquoted
 $version = ($driverVer -split ',')[1].Trim()
 $parts = $version -split '\.'
