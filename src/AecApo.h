@@ -19,8 +19,8 @@
 #include <cstdint>
 #include <atomic>
 
+#include "Aec3.h"
 #include "AecDiagnostics.h"
-#include "OnsetEchoCanceller.h"
 #include "SampleFifo.h"
 #include "VoiceEnhancer.h"
 #include <memory>
@@ -36,12 +36,10 @@ _Analysis_mode_(_Analysis_code_type_user_driver_)
         kPcm32
     };
 
-typedef struct SpeexEchoState_ SpeexEchoState;
 typedef struct SpeexResamplerState_ SpeexResamplerState;
 typedef struct DenoiseState DenoiseState;
 
 // Forward declare Speex and RNNoise destroy functions
-extern "C" void speex_echo_state_destroy(SpeexEchoState *st);
 extern "C" void speex_resampler_destroy(SpeexResamplerState *st);
 extern "C" void rnnoise_destroy(DenoiseState *st);
 
@@ -59,13 +57,6 @@ namespace ResourceRAII
             }
         }
     };
-}
-
-namespace SpeexRAII
-{
-    using EchoStatePtr = std::unique_ptr<
-        SpeexEchoState,
-        ResourceRAII::Destroyer<SpeexEchoState, speex_echo_state_destroy>>;
 }
 
 namespace SpeexResamplerRAII
@@ -192,7 +183,6 @@ private:
         APO_CONNECTION_DESCRIPTOR **ppInputConnections,
         APO_CONNECTION_DESCRIPTOR **ppOutputConnections);
     void InitializeProcessingBuffers(UINT32 maxCaptureFrames);
-    void InitializeSpeexProcessors();
     void InitializeRenderReferenceProcessors();
     void InitializeRnnoiseProcessors();
     void ResetRenderReferenceState();
@@ -211,7 +201,7 @@ private:
     APO_BUFFER_FLAGS WriteProcessedOutput(void *outputBuffer,
                                           UINT32 frames,
                                           UINT64 inputQpc);
-    void ProcessSpeexFrame(const float *microphone, UINT64 captureQpc);
+    void CancelEcho(UINT64 captureQpc);
     bool PrepareRnnoiseInput(std::vector<float> &captureFrameScratch);
     void RunRnnoiseFrame();
     void CopyRnnoiseOutputToCapture(std::vector<float> &captureFrameScratch);
@@ -226,18 +216,13 @@ private:
     std::vector<float> m_renderResampledScratch;
     std::vector<float> m_renderAssemblyScratch;
     std::vector<float> m_captureAssemblyScratch;
-    std::vector<float> m_speexRenderFrameScratch;
+    std::vector<float> m_renderFrameScratch;
     std::vector<float> m_captureScratch;
     std::vector<float> m_captureFrameScratch;
     std::vector<float> m_outputScratch;
-    SpeexRAII::EchoStatePtr m_speexState;
-    std::unique_ptr<OnsetEchoCanceller> m_onset;
-    int m_tailFrames = 0;
+    Aec3 m_aec3;
     SpeexResamplerRAII::ResamplerStatePtr m_renderResampler;
     UINT64 m_renderResamplerLatencyQpc = 0;
-    std::vector<int16_t> m_speexMic16;
-    std::vector<int16_t> m_speexRef16;
-    std::vector<int16_t> m_speexOut16;
 
     RnnoiseRAII::DenoiseStatePtr m_rnnoiseState;
     SpeexResamplerRAII::ResamplerStatePtr m_rnnoiseResamplerIn;

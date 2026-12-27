@@ -107,8 +107,8 @@
       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);$(DDK_INC_PATH);include;src;.</AdditionalIncludeDirectories>
     </ResourceCompile>
     <Link>
-      <AdditionalDependencies>%(AdditionalDependencies);Kernel32.lib;ole32.lib;oleaut32.lib;advapi32.lib;user32.lib;uuid.lib;Propsys.lib;AudioBaseProcessingObjectV140.lib;audiomediatypecrt.lib;AudioEng.lib;winmm.lib;speexdsp.lib;rnnoise.lib</AdditionalDependencies>
-      <AdditionalLibraryDirectories>%(AdditionalLibraryDirectories);build\speexdsp\$(Configuration);build\rnnoise\$(Configuration)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>%(AdditionalDependencies);Kernel32.lib;ole32.lib;oleaut32.lib;advapi32.lib;user32.lib;uuid.lib;Propsys.lib;AudioBaseProcessingObjectV140.lib;audiomediatypecrt.lib;AudioEng.lib;winmm.lib;speexdsp.lib;rnnoise.lib;aec3.lib;absl_strings.lib;absl_strings_internal.lib;absl_string_view.lib;absl_throw_delegate.lib;absl_raw_logging_internal.lib;absl_int128.lib;absl_base.lib</AdditionalDependencies>
+      <AdditionalLibraryDirectories>%(AdditionalLibraryDirectories);build\speexdsp\$(Configuration);build\rnnoise\$(Configuration);build\aec3\$(Configuration)</AdditionalLibraryDirectories>
       <ModuleDefinitionFile>src\AecApoDll.def</ModuleDefinitionFile>
       <AdditionalOptions>/ignore:4217,4049 %(AdditionalOptions)</AdditionalOptions>
       <LinkTimeCodeGeneration>UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>
@@ -117,7 +117,9 @@
       <Command>cmake -S "$(ProjectDir)cmake\speexdsp" -B "$(ProjectDir)build\speexdsp" -G "Visual Studio 18 2026" -A $(Platform)
 cmake --build "$(ProjectDir)build\speexdsp" --config $(Configuration)
   cmake -S "$(ProjectDir)cmake\rnnoise" -B "$(ProjectDir)build\rnnoise" -G "Visual Studio 18 2026" -A $(Platform)
-  cmake --build "$(ProjectDir)build\rnnoise" --config $(Configuration)</Command>
+  cmake --build "$(ProjectDir)build\rnnoise" --config $(Configuration)
+  cmake -S "$(ProjectDir)cmake\aec3" -B "$(ProjectDir)build\aec3" -G "Visual Studio 18 2026" -A $(Platform)
+  cmake --build "$(ProjectDir)build\aec3" --config $(Configuration) --parallel</Command>
     </PreBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
@@ -144,8 +146,8 @@ cmake --build "$(ProjectDir)build\speexdsp" --config $(Configuration)
       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);$(DDK_INC_PATH);include;src;.</AdditionalIncludeDirectories>
     </ResourceCompile>
     <Link>
-      <AdditionalDependencies>%(AdditionalDependencies);Kernel32.lib;ole32.lib;oleaut32.lib;advapi32.lib;user32.lib;uuid.lib;Propsys.lib;AudioBaseProcessingObjectV140.lib;audiomediatypecrt.lib;AudioEng.lib;winmm.lib;speexdsp.lib;rnnoise.lib</AdditionalDependencies>
-      <AdditionalLibraryDirectories>%(AdditionalLibraryDirectories);build\speexdsp\$(Configuration);build\rnnoise\$(Configuration)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>%(AdditionalDependencies);Kernel32.lib;ole32.lib;oleaut32.lib;advapi32.lib;user32.lib;uuid.lib;Propsys.lib;AudioBaseProcessingObjectV140.lib;audiomediatypecrt.lib;AudioEng.lib;winmm.lib;speexdsp.lib;rnnoise.lib;aec3.lib;absl_strings.lib;absl_strings_internal.lib;absl_string_view.lib;absl_throw_delegate.lib;absl_raw_logging_internal.lib;absl_int128.lib;absl_base.lib</AdditionalDependencies>
+      <AdditionalLibraryDirectories>%(AdditionalLibraryDirectories);build\speexdsp\$(Configuration);build\rnnoise\$(Configuration);build\aec3\$(Configuration)</AdditionalLibraryDirectories>
       <ModuleDefinitionFile>src\AecApoDll.def</ModuleDefinitionFile>
       <AdditionalOptions>/ignore:4217,4049 %(AdditionalOptions)</AdditionalOptions>
     </Link>
@@ -153,13 +155,14 @@ cmake --build "$(ProjectDir)build\speexdsp" --config $(Configuration)
       <Command>cmake -S "$(ProjectDir)cmake\speexdsp" -B "$(ProjectDir)build\speexdsp" -G "Visual Studio 18 2026" -A $(Platform)
 cmake --build "$(ProjectDir)build\speexdsp" --config $(Configuration)
   cmake -S "$(ProjectDir)cmake\rnnoise" -B "$(ProjectDir)build\rnnoise" -G "Visual Studio 18 2026" -A $(Platform)
-  cmake --build "$(ProjectDir)build\rnnoise" --config $(Configuration)</Command>
+  cmake --build "$(ProjectDir)build\rnnoise" --config $(Configuration)
+  cmake -S "$(ProjectDir)cmake\aec3" -B "$(ProjectDir)build\aec3" -G "Visual Studio 18 2026" -A $(Platform)
+  cmake --build "$(ProjectDir)build\aec3" --config $(Configuration) --parallel</Command>
     </PreBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="src\AecApoDll.cpp" />
     <ClCompile Include="src\AecApoMFX.cpp" />
-    <ClCompile Include="src\OnsetEchoCanceller.cpp" />
     <ClCompile Include="src\SampleConverterSIMD.cpp">
       <EnableEnhancedInstructionSet Condition="'$(Platform)'=='x64'">AdvancedVectorExtensions2</EnableEnhancedInstructionSet>
     </ClCompile>
@@ -178,8 +181,8 @@ cmake --build "$(ProjectDir)build\speexdsp" --config $(Configuration)
   </ItemGroup>
   <ItemGroup>
     <ClInclude Exclude="@(ClInclude)" Include="src\AecApo.h" />
+    <ClInclude Exclude="@(ClInclude)" Include="src\Aec3.h" />
     <ClInclude Exclude="@(ClInclude)" Include="src\AecDiagnostics.h" />
-    <ClInclude Exclude="@(ClInclude)" Include="src\OnsetEchoCanceller.h" />
     <ClInclude Exclude="@(ClInclude)" Include="src\AecApoHsa.h" />
     <ClInclude Exclude="@(ClInclude)" Include="src\SampleConverter.h" />
     <ClInclude Exclude="@(ClInclude)" Include="src\SampleConverterSIMD.h" />

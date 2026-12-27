@@ -26,7 +26,6 @@
 #include "AecApo.h"
 #include "SampleConverter.h"
 
-#include "speex/speex_echo.h"
 #include "speex/speex_resampler.h"
 #include "rnnoise.h"
 
@@ -45,8 +44,6 @@ namespace
     constexpr float kSampleRateMatchToleranceHz = 1.0f;
     constexpr std::array<int, 4> kSupportedSampleRatesHz = {8000, 16000, 32000, 48000};
 
-    // Speex configuration constants
-    constexpr int kFilterTailMultiplier = 30;  // 300ms tail (30 * 10ms frames)
     constexpr int kFrameDurationDivisor = 100; // 10ms frames (sampleRate / 100)
     constexpr int kRnnoiseSampleRateHz = 48000;
     constexpr float kRnnoisePcmScale = 32768.0f;
@@ -490,7 +487,7 @@ void CAecApoMFX::ProcessCaptureFrame(const float *frameData, UINT64 captureFrame
 
     ++m_stats.data->captureFrames;
     std::copy_n(frameData, m_frameSize, m_captureFrameScratch.data());
-    ProcessSpeexFrame(frameData, captureFrameQpc);
+    CancelEcho(captureFrameQpc);
     ProcessRnnoiseFrame(m_captureFrameScratch);
     m_voiceEnhancer.Process(m_captureFrameScratch.data(), m_frameSize);
     m_outputFifo.Push(m_captureFrameScratch.data(), m_frameSize);
@@ -567,7 +564,7 @@ CAecApoMFX::ReferenceLookupStatus CAecApoMFX::TryGetRenderReferenceFrame(UINT64 
         return ReferenceLookupStatus::kNoReference;
     }
 
-    // Aim half a frame past capture start to keep the echo causal for Speex.
+    // Aim half a frame past capture start to keep the echo causal.
     // Once we reach that timestamp, later packets cannot be a better match.
     const UINT64 target = captureQpc + SamplesToQpcTicks(frameSize, m_sampleRateHz) / 2;
     const UINT64 tolerance = m_qpcTicksPerSecond * kRenderReferenceToleranceMs / 1000;
@@ -610,69 +607,26 @@ CAecApoMFX::ReferenceLookupStatus CAecApoMFX::TryGetRenderReferenceFrame(UINT64 
     return ReferenceLookupStatus::kMatched;
 }
 
-void CAecApoMFX::ProcessSpeexFrame(const float *microphone, UINT64 captureQpc)
+void CAecApoMFX::CancelEcho(UINT64 captureQpc)
 {
-    if (!m_speexState)
+    switch (TryGetRenderReferenceFrame(captureQpc, m_renderFrameScratch.data(), m_frameSize))
     {
-        return;
-    }
-
-    const size_t frameSize = m_frameSize;
-    auto &captureFrameScratch = m_captureFrameScratch;
-    std::vector<float> &renderFrameScratch = m_speexRenderFrameScratch;
-    std::vector<int16_t> &speexMic16 = m_speexMic16;
-    std::vector<int16_t> &speexRef16 = m_speexRef16;
-    std::vector<int16_t> &speexOut16 = m_speexOut16;
-
-    const auto status = TryGetRenderReferenceFrame(captureQpc, renderFrameScratch.data(), frameSize);
-    if (status == ReferenceLookupStatus::kMatched)
-    {
+    case ReferenceLookupStatus::kMatched:
         ++m_stats.data->matched;
-        m_tailFrames = kFilterTailMultiplier;
-    }
-    else
-    {
-        if (status == ReferenceLookupStatus::kNoReference) ++m_stats.data->missing;
-        else ++m_stats.data->outOfWindow;
-
-        // A short playback stream may close before its echo reaches the mic.
-        // Drain the filter with silence instead of freezing its delay line.
-        if (!m_tailFrames)
-        {
-            if (m_onset) m_onset->Process(nullptr, microphone, captureFrameScratch.data());
-            return;
-        }
-        --m_tailFrames;
-        std::fill(renderFrameScratch.begin(), renderFrameScratch.end(), 0.0f);
+        break;
+    case ReferenceLookupStatus::kNoReference:
+        ++m_stats.data->missing;
+        std::fill(m_renderFrameScratch.begin(), m_renderFrameScratch.end(), 0.0f);
+        break;
+    case ReferenceLookupStatus::kOutOfWindow:
+        ++m_stats.data->outOfWindow;
+        std::fill(m_renderFrameScratch.begin(), m_renderFrameScratch.end(), 0.0f);
+        break;
     }
 
-    if (AudioSampleConverter::kUseAvx2)
-    {
-        AudioSampleConverter::SIMD::ConvertFloatToInt16_AVX2(captureFrameScratch.data(), speexMic16.data(), frameSize);
-        AudioSampleConverter::SIMD::ConvertFloatToInt16_AVX2(renderFrameScratch.data(), speexRef16.data(), frameSize);
-    }
-    else
-    {
-        using AudioSampleConverter::ConverterTraits;
-        std::transform(captureFrameScratch.begin(), captureFrameScratch.end(), speexMic16.begin(), ConverterTraits<int16_t>::FromFloat);
-        std::transform(renderFrameScratch.begin(), renderFrameScratch.end(), speexRef16.begin(), ConverterTraits<int16_t>::FromFloat);
-    }
-
-    speex_echo_cancellation(m_speexState.get(),
-                            speexMic16.data(),
-                            speexRef16.data(),
-                            speexOut16.data());
-
-    if (AudioSampleConverter::kUseAvx2)
-    {
-        AudioSampleConverter::SIMD::ConvertInt16ToFloat_AVX2(speexOut16.data(), captureFrameScratch.data(), frameSize);
-    }
-    else
-    {
-        std::transform(speexOut16.begin(), speexOut16.end(), captureFrameScratch.begin(),
-                       AudioSampleConverter::ConverterTraits<int16_t>::ToFloat);
-    }
-    if (m_onset) m_onset->Process(renderFrameScratch.data(), microphone, captureFrameScratch.data());
+    // Always feed one reference frame per microphone frame. AEC3 tracks the echo delay itself
+    // and needs both streams to advance together, even while nothing is playing.
+    m_aec3.Process(m_renderFrameScratch.data(), m_captureFrameScratch.data());
 }
 
 bool CAecApoMFX::PrepareRnnoiseInput(std::vector<float> &captureFrameScratch)
@@ -836,6 +790,7 @@ void CAecApoMFX::InitializeProcessingBuffers(UINT32 maxCaptureFrames)
     m_outputScratch.assign(maxCaptureFrames, 0.0f);
     m_renderScratch.assign(m_maxRenderFrames, 0.0f);
     m_captureFrameScratch.assign(m_frameSize, 0.0f);
+    m_renderFrameScratch.assign(m_frameSize, 0.0f);
     m_renderAssemblyScratch.assign(m_frameSize, 0.0f);
     m_captureAssemblyScratch.assign(m_frameSize, 0.0f);
     m_captureAssemblyCount = 0;
@@ -864,39 +819,6 @@ void CAecApoMFX::InitializeProcessingBuffers(UINT32 maxCaptureFrames)
     m_renderReferenceRing.assign(m_renderReferenceSlotCount * m_frameSize, 0.0f);
     m_renderReferenceQpc.assign(m_renderReferenceSlotCount, 0);
     ResetRenderReferenceState();
-}
-
-//
-// InitializeSpeexProcessors - Initialize Speex echo cancellation
-//
-void CAecApoMFX::InitializeSpeexProcessors()
-{
-    // Reset Speex states (RAII unique_ptr handles destruction)
-    m_speexState.reset();
-
-    const int speexFrameSize = static_cast<int>(m_frameSize);
-    if (speexFrameSize <= 0)
-    {
-        return;
-    }
-
-    const int filterLen = speexFrameSize * kFilterTailMultiplier;
-    m_speexState.reset(speex_echo_state_init(speexFrameSize, filterLen));
-    if (!m_speexState)
-    {
-        return;
-    }
-
-    speex_echo_ctl(m_speexState.get(), SPEEX_ECHO_SET_SAMPLING_RATE, &m_sampleRateHz);
-    m_speexMic16.assign(m_frameSize, 0);
-    m_speexRef16.assign(m_frameSize, 0);
-    m_speexOut16.assign(m_frameSize, 0);
-    // Keep the original chain for resampled capture. The extra correction
-    // reduced steady-state suppression at 16 kHz.
-    m_onset = m_hasAuxiliaryInput && m_frameSize == OnsetEchoCanceller::kFrameSize
-        ? std::make_unique<OnsetEchoCanceller>() : nullptr;
-    m_tailFrames = 0;
-    m_speexRenderFrameScratch.assign(m_frameSize, 0.0f);
 }
 
 //
@@ -1186,10 +1108,10 @@ STDMETHODIMP CAecApoMFX::LockForProcess(UINT32 u32NumInputConnections,
     if (m_audioSignalProcessingMode != AUDIO_SIGNALPROCESSINGMODE_RAW)
     {
         InitializeProcessingBuffers(ppInputConnections[0]->u32MaxFrameCount);
-        InitializeSpeexProcessors();
+        m_aec3.Initialize(m_sampleRateHz);
         InitializeRenderReferenceProcessors();
         InitializeRnnoiseProcessors();
-        if (!m_speexState || !m_rnnoiseState ||
+        if (!m_rnnoiseState ||
             (m_hasAuxiliaryInput && m_renderSampleRateHz != m_sampleRateHz && !m_renderResampler) ||
             (m_sampleRateHz != kRnnoiseSampleRateHz && (!m_rnnoiseResamplerIn || !m_rnnoiseResamplerOut)))
         {
@@ -1197,9 +1119,9 @@ STDMETHODIMP CAecApoMFX::LockForProcess(UINT32 u32NumInputConnections,
         }
         m_voiceEnhancer.Initialize(m_sampleRateHz, true);
 
-        // One frame of FIFO priming plus RNNoise's overlap and delayed spectrum.
+        // One frame of FIFO priming, AEC3, and RNNoise's overlap and delayed spectrum.
         // Both resampler latencies below are in microphone samples.
-        UINT64 latencySamples = 3 * m_frameSize;
+        UINT64 latencySamples = 3 * m_frameSize + Aec3::LatencySamples(m_sampleRateHz);
         if (m_rnnoiseResamplerIn && m_rnnoiseResamplerOut)
         {
             latencySamples += speex_resampler_get_input_latency(m_rnnoiseResamplerIn.get());
