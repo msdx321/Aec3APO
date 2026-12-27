@@ -19,7 +19,6 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-. (Join-Path $PSScriptRoot "EndpointFx.ps1")
 
 function Find-KitTool {
     param([Parameter(Mandatory=$true)][string]$ToolName, [string[]]$Architectures = @("x64", "x86"))
@@ -53,6 +52,40 @@ function Invoke-Checked {
     if ($LASTEXITCODE -ne 0) {
         throw "$FilePath failed with exit code $LASTEXITCODE."
     }
+}
+
+function Find-VcVars {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path -LiteralPath $vswhere) {
+        $installPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+        if ($installPath) {
+            $candidate = Join-Path $installPath "VC\Auxiliary\Build\vcvars64.bat"
+            if (Test-Path -LiteralPath $candidate) {
+                return $candidate
+            }
+        }
+    }
+    throw "vcvars64.bat not found. Install Visual Studio with Desktop development with C++."
+}
+
+# Builds AecEndpointFx.exe into $OutputDir and returns its path.
+function Build-EndpointFxTool {
+    param(
+        [Parameter(Mandatory=$true)]
+        [string]$OutputDir
+    )
+
+    New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
+    $source = Join-Path $PSScriptRoot "AecEndpointFx.cpp"
+    $exe = Join-Path $OutputDir "AecEndpointFx.exe"
+    $vcvars = Find-VcVars
+    $compile = "`"$vcvars`" >nul 2>&1 && cl /nologo /std:c++20 /EHsc /O2 /MT /W4 /WX /DUNICODE /D_UNICODE /DNOMINMAX " +
+        "/Fo`"$OutputDir\\`" /Fe`"$exe`" `"$source`" ole32.lib propsys.lib advapi32.lib"
+    cmd /c $compile | Out-Host
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to build $source."
+    }
+    return $exe
 }
 
 $RepoRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
@@ -110,12 +143,12 @@ Invoke-Checked -FilePath $signtool -ArgumentList ($signArgs + @((Join-Path $stag
 # Version resource from the stamped component INF.
 $endpointTool = Build-EndpointFxTool -OutputDir $OutputDir
 Copy-Item -LiteralPath $endpointTool -Destination $stage
-$driverVer = Get-InfStringValue -Path $componentInf -Name "DriverVer" -Unquoted
-$version = ($driverVer -split ',')[1].Trim()
-$parts = $version -split '\.'
-if ($parts.Count -ne 4) {
-    throw "Unexpected DriverVer '$driverVer' in $componentInf."
+$match = Select-String -LiteralPath $componentInf -Pattern '^\s*DriverVer\s*=[^,;]*,\s*(\d+(?:\.\d+){3})\s*(;.*)?$' | Select-Object -First 1
+if (-not $match) {
+    throw "No four-part DriverVer found in $componentInf."
 }
+$version = $match.Matches[0].Groups[1].Value
+$parts = $version -split '\.'
 
 Copy-Item -LiteralPath (Join-Path $setupSource "Aec3ApoSetup.rc"), (Join-Path $setupSource "Aec3ApoSetup.manifest"), (Join-Path $setupSource "resource.h") -Destination $stage
 $exe = Join-Path $OutputDir "Aec3ApoSetup.exe"

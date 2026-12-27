@@ -42,8 +42,6 @@ AecApoDll_h.h
 AecApoDll_i.c
 
 # Installer artifacts
-installer/*.cat
-installer/*.cer
 installer/*.pfx
 
 # Third-party builds

@@ -32,8 +32,6 @@ Run `installer\build-setup.ps1 -NoTimestamp` after building Release to create a 
 
 For unattended installs use `/quiet /attach` for the default communications microphone, `/quiet /endpoint "<id>"` for a specific device, or `/quiet` alone for Windows-managed selection. Exit codes are 0 for success, 3010 for reboot required, 1602 for cancellation, 1603 for failure, and 1604 for a driver installed with an attachment or verification problem. See `%TEMP%\Aec3ApoSetup.log`.
 
-For development, use `installer\sign-install.ps1` and `installer\uninstall.ps1` in elevated PowerShell. Direct attachment uses `-AttachToMicrophone` and optionally `-EndpointId`. The development installer defaults to machine trust and exports a private test PFX. Keep it local.
-
 ## Check the active stream
 
 ```powershell
