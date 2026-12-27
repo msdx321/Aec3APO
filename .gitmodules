@@ -4,3 +4,9 @@
 [submodule "third_party/rnnoise"]
 	path = third_party/rnnoise
 	url = https://github.com/xiph/rnnoise
+[submodule "third_party/webrtc-audio-processing"]
+	path = third_party/webrtc-audio-processing
+	url = https://gitlab.freedesktop.org/pulseaudio/webrtc-audio-processing.git
+[submodule "third_party/abseil-cpp"]
+	path = third_party/abseil-cpp
+	url = https://github.com/abseil/abseil-cpp.git
