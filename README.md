@@ -2,14 +2,14 @@
 
 I kicked off this project because I wanted hands-free gaming and chat without living in my earphones.
 
-Aec3Apo is a Windows Audio Processing Object (APO) for capture endpoints (microphones). It applies acoustic echo cancellation using SpeexDSP, noise suppression using RNNoise, and low-latency voice enhancement. Processed output is mono. RAW capture preserves the original channels and samples.
+Aec3Apo is a Windows Audio Processing Object (APO) for capture endpoints (microphones). It applies acoustic echo cancellation using WebRTC AEC3, noise suppression using RNNoise, and low-latency voice enhancement. Processed output is mono. RAW capture preserves the original channels and samples.
 
 ## Build requirements
 
 - Windows 11 x64 build 26100 or later for installation.
 - Visual Studio 2026 (v18) with Desktop development with C++.
 - Windows Driver Kit 28000. The NuGet package target is `Microsoft.Windows.WDK.x64` `10.0.28000.1839`; an installed SDK/WDK `10.0.28000.0` is used as the local fallback.
-- CMake 3.20+ (for SpeexDSP and RNNoise helper builds)
+- CMake 3.20+ (for the AEC3, SpeexDSP and RNNoise helper builds)
 
 Submodules
 - `git submodule update --init --recursive`
@@ -20,7 +20,7 @@ RNNoise model
 Build (x64)
 - Open `AecApo.sln` in Visual Studio 2026 and build `Release|x64`, or run:
   `& 'C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\amd64\MSBuild.exe' AecApo.sln /p:Configuration=Release /p:Platform=x64 /m`
-- MSBuild invokes CMake to build SpeexDSP and RNNoise into `build\speexdsp` and `build\rnnoise`.
+- MSBuild invokes CMake to build AEC3, SpeexDSP and RNNoise into `build\aec3`, `build\speexdsp` and `build\rnnoise`. SpeexDSP is only used for resampling.
 
 ## Install and choose a microphone
 
@@ -46,11 +46,11 @@ Windows reports effects across all providers. Look for **Aec3Apo Communications*
 
 ## Audio pipeline
 
-The APO processes Default, Communications, and Speech modes. It accepts up to 16 input channels at 8, 16, 32, or 48 kHz. A bounded queue pairs each 10 ms capture frame with an unused render reference within 120 ms of the target timestamp. A playback gap resets reference assembly. When references stop, the APO feeds silence to the 300 ms SpeexDSP filter until the echo tail drains, then skips echo cancellation.
+The APO processes Default, Communications, and Speech modes. It accepts up to 16 input channels at 8, 16, 32, or 48 kHz. A bounded queue pairs each 10 ms capture frame with an unused render reference within 120 ms of the target timestamp. A playback gap resets reference assembly. Without a matching reference, the APO feeds silence so that AEC3 can keep tracking the echo delay.
 
-For 48 kHz capture, an extra stage looks for delayed copies of the speaker signal left in the SpeexDSP output at playback start and on sudden bursts. It subtracts only strongly correlated components and pauses for 300 ms on signs of near-end speech. It adds no buffering and leaves the adaptive filter's learning unchanged.
+AEC3 comes from the `webrtc-audio-processing` 2.1 package, and only the canceller is built. Its default settings cut the near-end voice during double talk, so `src\Aec3.cpp` carries tuned values chosen on recorded speaker echo. They remove most echo within the first second of playback and leave the voice intact when headphones produce no echo.
 
-RNNoise suppresses noise at 48 kHz, followed by causal voice equalization and compression. The APO reports 30 ms of processing latency at 48 kHz, plus resampling delay at other rates. RAW bypasses all processing and reports zero latency.
+RNNoise suppresses noise at 48 kHz, followed by causal voice equalization and compression. The APO reports 41 ms of processing latency at 48 kHz, plus resampling delay at other rates. RAW bypasses all processing and reports zero latency.
 
 ## Smoke checks
 
