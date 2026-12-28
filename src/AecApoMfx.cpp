@@ -55,8 +55,6 @@ namespace
     // latency (2 ms instead of 8 ms for 48 -> 16 kHz) from making short echo paths non-causal.
     constexpr int kVoiceResamplerQuality = SPEEX_RESAMPLER_QUALITY_MAX;
     constexpr int kRenderReferenceResamplerQuality = SPEEX_RESAMPLER_QUALITY_DEFAULT;
-    const GUID kAecEffects[] = {AUDIO_EFFECT_TYPE_ACOUSTIC_ECHO_CANCELLATION,
-                                AUDIO_EFFECT_TYPE_NOISE_SUPPRESSION};
 
     static float SampleRateDeltaHz(float requestedRateHz, int supportedRateHz)
     {
@@ -197,51 +195,37 @@ namespace
         return info;
     }
 
-    static HRESULT CopyEffectIdsToCoTaskMem(const GUID *effectIds,
-                                            UINT effectCount,
-                                            LPGUID *outputEffects,
-                                            UINT *outputCount)
+    static HRESULT StoreEffectsEvent(HANDLE event, CHandle &target)
     {
-        *outputEffects = nullptr;
-        *outputCount = 0;
-
-        const size_t byteCount = static_cast<size_t>(effectCount) * sizeof(GUID);
-        LPGUID copiedEffects = static_cast<LPGUID>(CoTaskMemAlloc(byteCount));
-        if (copiedEffects == nullptr)
-        {
-            return E_OUTOFMEMORY;
-        }
-
-        std::copy_n(effectIds, effectCount, copiedEffects);
-        *outputEffects = copiedEffects;
-        *outputCount = effectCount;
+        HANDLE copy = nullptr;
+        if (event && !DuplicateHandle(GetCurrentProcess(), event, GetCurrentProcess(), &copy, EVENT_MODIFY_STATE, FALSE, 0))
+            return HRESULT_FROM_WIN32(GetLastError());
+        target.Close();
+        target.Attach(copy);
         return S_OK;
     }
 
-    static HRESULT CreateControllableEffects(const GUID *effectIds,
-                                             UINT effectCount,
-                                             AUDIO_SYSTEMEFFECT **effects,
-                                             UINT *numEffects)
+    // Both discovery APIs must report the same state, including a zero mix.
+    static auto DescribeEffects(const AecSettings::Values &settings)
     {
-        *effects = nullptr;
-        *numEffects = 0;
+        const auto describe = [](const GUID &id, int mix) {
+            return AUDIO_SYSTEMEFFECT{id, FALSE, mix ? AUDIO_SYSTEMEFFECT_STATE_ON : AUDIO_SYSTEMEFFECT_STATE_OFF};
+        };
+        return std::array{
+            describe(AUDIO_EFFECT_TYPE_ACOUSTIC_ECHO_CANCELLATION, settings.EchoPercent()),
+            describe(AUDIO_EFFECT_TYPE_NOISE_SUPPRESSION, settings.NoisePercent()),
+        };
+    }
 
-        AUDIO_SYSTEMEFFECT *audioEffects = static_cast<AUDIO_SYSTEMEFFECT *>(
-            CoTaskMemAlloc(static_cast<size_t>(effectCount) * sizeof(AUDIO_SYSTEMEFFECT)));
-        if (audioEffects == nullptr)
-        {
-            return E_OUTOFMEMORY;
-        }
-
-        for (UINT i = 0; i < effectCount; i++)
-        {
-            audioEffects[i].id = effectIds[i];
-            audioEffects[i].state = AUDIO_SYSTEMEFFECT_STATE_ON;
-            audioEffects[i].canSetState = FALSE;
-        }
-
-        *effects = audioEffects;
-        *numEffects = effectCount;
+    template <typename T>
+    static HRESULT CopyEffects(const T *source, UINT count, T **effects, UINT *numEffects)
+    {
+        if (!count) return S_OK;
+        auto *copy = static_cast<T *>(CoTaskMemAlloc(count * sizeof(T)));
+        if (!copy) return E_OUTOFMEMORY;
+        std::copy_n(source, count, copy);
+        *effects = copy;
+        *numEffects = count;
         return S_OK;
     }
 } // namespace
@@ -478,6 +462,38 @@ void CAecApoMFX::ResetRenderReferenceState()
     m_renderReferenceValidFrom.store(0, std::memory_order_relaxed);
 }
 
+void CAecApoMFX::EffectMix::Initialize(size_t latency, size_t frameSize, int percent)
+{
+    history.assign(latency + frameSize, 0.0f);
+    cursor = 0;
+    previous = percent;
+}
+
+// Keep one frame plus the effect's delay so the oldest frame lines up with its output.
+void CAecApoMFX::EffectMix::SaveInput(const std::vector<float> &frame)
+{
+    const size_t first = (std::min)(frame.size(), history.size() - cursor);
+    std::copy_n(frame.data(), first, history.data() + cursor);
+    std::copy_n(frame.data() + first, frame.size() - first, history.data());
+    cursor = (cursor + frame.size()) % history.size();
+}
+
+void CAecApoMFX::EffectMix::Blend(std::vector<float> &frame, int percent)
+{
+    if (previous == 100 && percent == 100) return;
+
+    size_t read = cursor;
+    const float start = previous * 0.01f;
+    const float step = (percent - previous) * 0.01f / static_cast<float>(frame.size());
+    for (size_t i = 0; i < frame.size(); ++i)
+    {
+        const float wet = start + step * static_cast<float>(i + 1);
+        frame[i] = std::lerp(history[read], frame[i], wet);
+        if (++read == history.size()) read = 0;
+    }
+    previous = percent;
+}
+
 void CAecApoMFX::ProcessCaptureFrame(const float *frameData, UINT64 captureFrameQpc)
 {
     if (frameData == nullptr || m_frameSize == 0 || m_captureFrameScratch.size() < m_frameSize)
@@ -485,11 +501,23 @@ void CAecApoMFX::ProcessCaptureFrame(const float *frameData, UINT64 captureFrame
         return;
     }
 
-    ++m_stats.data->captureFrames;
+    const auto settings = m_settings.load(std::memory_order_relaxed);
     std::copy_n(frameData, m_frameSize, m_captureFrameScratch.data());
+    // Keep both adaptive processors current even at zero mix. Re-enabling a frozen
+    // processor would replay buffered audio and use a stale echo estimate.
+    m_echoMix.SaveInput(m_captureFrameScratch);
     CancelEcho(captureFrameQpc);
+    m_echoMix.Blend(m_captureFrameScratch, settings.EchoPercent());
+    m_noiseMix.SaveInput(m_captureFrameScratch);
     ProcessRnnoiseFrame(m_captureFrameScratch);
-    m_voiceEnhancer.Process(m_captureFrameScratch.data(), m_frameSize);
+    m_noiseMix.Blend(m_captureFrameScratch, settings.NoisePercent());
+    m_voiceEnhancer.Process(m_captureFrameScratch.data(), m_frameSize, settings.voiceEnhancer != 0,
+                            settings.gainHalfDb, settings.thresholdDb);
+    if (auto *stats = m_stats.Active())
+    {
+        stats->applied.store(settings, std::memory_order_relaxed);
+        ++stats->captureFrames;
+    }
     m_outputFifo.Push(m_captureFrameScratch.data(), m_frameSize);
 }
 
@@ -515,11 +543,12 @@ void CAecApoMFX::QueueCaptureSamples(const float *samples, size_t sampleCount, U
 
 void CAecApoMFX::PublishRenderReferenceFrame(const float *frameData, UINT64 frameStartQpc)
 {
-    ++m_stats.data->renderFrames;
+    auto *stats = m_stats.Active();
+    if (stats) ++stats->renderFrames;
     const uint64_t frameId = m_renderReferenceWriteCounter.load(std::memory_order_relaxed);
     if (frameId - m_renderReferenceReadCounter.load(std::memory_order_acquire) >= m_renderReferenceSlotCount)
     {
-        ++m_stats.data->overflows;
+        if (stats) ++stats->overflows;
         return;
     }
 
@@ -609,17 +638,18 @@ CAecApoMFX::ReferenceLookupStatus CAecApoMFX::TryGetRenderReferenceFrame(UINT64 
 
 void CAecApoMFX::CancelEcho(UINT64 captureQpc)
 {
+    auto *stats = m_stats.Active();
     switch (TryGetRenderReferenceFrame(captureQpc, m_renderFrameScratch.data(), m_frameSize))
     {
     case ReferenceLookupStatus::kMatched:
-        ++m_stats.data->matched;
+        if (stats) ++stats->matched;
         break;
     case ReferenceLookupStatus::kNoReference:
-        ++m_stats.data->missing;
+        if (stats) ++stats->missing;
         std::fill(m_renderFrameScratch.begin(), m_renderFrameScratch.end(), 0.0f);
         break;
     case ReferenceLookupStatus::kOutOfWindow:
-        ++m_stats.data->outOfWindow;
+        if (stats) ++stats->outOfWindow;
         std::fill(m_renderFrameScratch.begin(), m_renderFrameScratch.end(), 0.0f);
         break;
     }
@@ -903,7 +933,7 @@ APO_BUFFER_FLAGS CAecApoMFX::WriteProcessedOutput(void *outputBuffer,
     const size_t produced = m_outputFifo.Pop(m_outputScratch.data(), frames);
     if (produced < frames)
     {
-        ++m_stats.data->underruns;
+        if (auto *stats = m_stats.Active()) ++stats->underruns;
         std::fill(m_outputScratch.begin() + produced, m_outputScratch.begin() + frames, 0.0f);
     }
 
@@ -945,7 +975,7 @@ CAecApoMFX::APOProcess(
     UINT32 u32NumOutputConnections,
     APO_CONNECTION_PROPERTY **ppOutputConnections)
 {
-    AecCallbackTimer timer(*m_stats.data);
+    AecCallbackTimer timer(m_stats.Active());
     UNREFERENCED_PARAMETER(u32NumInputConnections);
     UNREFERENCED_PARAMETER(u32NumOutputConnections);
 
@@ -1117,16 +1147,21 @@ STDMETHODIMP CAecApoMFX::LockForProcess(UINT32 u32NumInputConnections,
         {
             return E_OUTOFMEMORY;
         }
-        m_voiceEnhancer.Initialize(m_sampleRateHz, true);
+        const auto settings = m_settings.load(std::memory_order_relaxed);
+        m_voiceEnhancer.Initialize(m_sampleRateHz, settings.voiceEnhancer != 0);
 
         // One frame of FIFO priming, AEC3, and RNNoise's overlap and delayed spectrum.
         // Both resampler latencies below are in microphone samples.
-        UINT64 latencySamples = 3 * m_frameSize + Aec3::LatencySamples(m_sampleRateHz);
+        const size_t echoDelay = Aec3::LatencySamples(m_sampleRateHz);
+        size_t noiseDelay = 2 * m_frameSize;
         if (m_rnnoiseResamplerIn && m_rnnoiseResamplerOut)
         {
-            latencySamples += speex_resampler_get_input_latency(m_rnnoiseResamplerIn.get());
-            latencySamples += speex_resampler_get_output_latency(m_rnnoiseResamplerOut.get());
+            noiseDelay += speex_resampler_get_input_latency(m_rnnoiseResamplerIn.get());
+            noiseDelay += speex_resampler_get_output_latency(m_rnnoiseResamplerOut.get());
         }
+        m_echoMix.Initialize(echoDelay, m_frameSize, settings.EchoPercent());
+        m_noiseMix.Initialize(noiseDelay, m_frameSize, settings.NoisePercent());
+        const UINT64 latencySamples = m_frameSize + echoDelay + noiseDelay;
         m_latency = static_cast<HNSTIME>((latencySamples * HNS_PER_SECOND + m_sampleRateHz / 2) / m_sampleRateHz);
     }
 
@@ -1134,7 +1169,10 @@ STDMETHODIMP CAecApoMFX::LockForProcess(UINT32 u32NumInputConnections,
                                                    u32NumOutputConnections, ppOutputConnections);
     if (SUCCEEDED(hr))
     {
-        m_stats.Start(m_audioSignalProcessingMode, m_sampleRateHz, m_renderSampleRateHz, m_hasAuxiliaryInput);
+        CComCritSecLock<CComAutoCriticalSection> lock(m_effectsLock);
+        m_processing = true;
+        if (m_settings.load(std::memory_order_relaxed).diagnostics)
+            m_stats.Enable(true, m_audioSignalProcessingMode, m_sampleRateHz, m_renderSampleRateHz, m_hasAuxiliaryInput);
     }
     return hr;
 }
@@ -1144,6 +1182,8 @@ STDMETHODIMP CAecApoMFX::UnlockForProcess()
     const HRESULT hr = CBaseAudioProcessingObject::UnlockForProcess();
     if (SUCCEEDED(hr))
     {
+        CComCritSecLock<CComAutoCriticalSection> lock(m_effectsLock);
+        m_processing = false;
         m_stats.Stop();
     }
     return hr;
@@ -1240,14 +1280,19 @@ HRESULT CAecApoMFX::Initialize(UINT32 cbDataSize, BYTE *pbyData)
         IF_FAILED_JUMP(hr, Exit);
 
         m_stats.SetEndpoint(captureDevice);
-        m_bIsInitialized = true;
-
-        // Try to get the logging service, but ignore errors as failure to do logging it is not fatal.
-        if (papoSysFxInit3->pServiceProvider &&
-            SUCCEEDED(papoSysFxInit3->pServiceProvider->QueryService(SID_AudioProcessingObjectLoggingService, IID_PPV_ARGS(&m_apoLoggingService))))
+        if (m_audioSignalProcessingMode != AUDIO_SIGNALPROCESSINGMODE_RAW)
         {
-            m_apoLoggingService->ApoLog(APO_LOG_LEVEL_INFO, L"CAecApoMFX::Initialize called with APOInitSystemEffects3.");
+            if (!papoSysFxInit3->InitializeForDiscoveryOnly) m_captureDevice = captureDevice;
+            CComPtr<IAudioSystemEffectsPropertyStore> effects;
+            if (SUCCEEDED(AecSettings::Open(captureDevice, &effects)))
+            {
+                // Missing settings must not prevent capture on directly attached endpoints.
+                AecSettings::Values values;
+                AecSettings::Load(effects, m_defaults, values);
+                m_settings.store(values, std::memory_order_relaxed);
+            }
         }
+        m_bIsInitialized = true;
     }
     else if (cbDataSize == sizeof(APOInitSystemEffects2))
     {
@@ -1287,8 +1332,6 @@ Exit:
 //
 STDMETHODIMP CAecApoMFX::GetEffectsList(_Outptr_result_buffer_maybenull_(*pcEffects) LPGUID *ppEffectsIds, _Out_ UINT *pcEffects, _In_ HANDLE Event)
 {
-    UNREFERENCED_PARAMETER(Event);
-
     if (ppEffectsIds == nullptr || pcEffects == nullptr)
     {
         return E_POINTER;
@@ -1299,7 +1342,17 @@ STDMETHODIMP CAecApoMFX::GetEffectsList(_Outptr_result_buffer_maybenull_(*pcEffe
 
     if (m_audioSignalProcessingMode != AUDIO_SIGNALPROCESSINGMODE_RAW)
     {
-        return CopyEffectIdsToCoTaskMem(kAecEffects, ARRAYSIZE(kAecEffects), ppEffectsIds, pcEffects);
+        CComCritSecLock<CComAutoCriticalSection> lock(m_effectsLock);
+        HRESULT hr = StoreEffectsEvent(Event, m_effectsEvent);
+        if (FAILED(hr)) return hr;
+        const auto effects = DescribeEffects(m_settings.load(std::memory_order_relaxed));
+        std::array<GUID, effects.size()> active;
+        UINT count = 0;
+        for (const auto &effect : effects)
+        {
+            if (effect.state == AUDIO_SYSTEMEFFECT_STATE_ON) active[count++] = effect.id;
+        }
+        return CopyEffects(active.data(), count, ppEffectsIds, pcEffects);
     }
 
     return S_OK;
@@ -1307,8 +1360,6 @@ STDMETHODIMP CAecApoMFX::GetEffectsList(_Outptr_result_buffer_maybenull_(*pcEffe
 
 STDMETHODIMP CAecApoMFX::GetControllableSystemEffectsList(_Outptr_result_buffer_maybenull_(*numEffects) AUDIO_SYSTEMEFFECT **effects, _Out_ UINT *numEffects, _In_opt_ HANDLE event)
 {
-    UNREFERENCED_PARAMETER(event);
-
     if (effects == nullptr || numEffects == nullptr)
     {
         return E_POINTER;
@@ -1319,7 +1370,11 @@ STDMETHODIMP CAecApoMFX::GetControllableSystemEffectsList(_Outptr_result_buffer_
 
     if (m_audioSignalProcessingMode != AUDIO_SIGNALPROCESSINGMODE_RAW)
     {
-        return CreateControllableEffects(kAecEffects, ARRAYSIZE(kAecEffects), effects, numEffects);
+        CComCritSecLock<CComAutoCriticalSection> lock(m_effectsLock);
+        HRESULT hr = StoreEffectsEvent(event, m_controllableEvent);
+        if (FAILED(hr)) return hr;
+        const auto list = DescribeEffects(m_settings.load(std::memory_order_relaxed));
+        return CopyEffects(list.data(), static_cast<UINT>(list.size()), effects, numEffects);
     }
 
     return S_OK;
@@ -1687,7 +1742,8 @@ CAecApoMFX::AcceptInput(DWORD dwInputId,
     ATLASSERT(m_bIsInitialized);
     ATLASSERT(m_bIsLocked);
 
-    ++m_stats.data->acceptCalls;
+    auto *stats = m_stats.Active();
+    if (stats) ++stats->acceptCalls;
     if (m_audioSignalProcessingMode == AUDIO_SIGNALPROCESSINGMODE_RAW || !m_hasAuxiliaryInput ||
         dwInputId != m_auxiliaryInputId || pInputConnection->u32BufferFlags == BUFFER_INVALID)
     {
@@ -1702,7 +1758,7 @@ CAecApoMFX::AcceptInput(DWORD dwInputId,
     const UINT32 frames = pInputConnection->u32ValidFrameCount;
     if (frames > m_renderScratch.size())
     {
-        ++m_stats.data->overflows;
+        if (stats) ++stats->overflows;
         return;
     }
     if (!frames)
@@ -1718,7 +1774,7 @@ CAecApoMFX::AcceptInput(DWORD dwInputId,
     if (inputQpc && m_nextRenderQpc &&
         QpcDistance(inputQpc, m_nextRenderQpc) > m_qpcTicksPerSecond * kRenderDiscontinuityMs / 1000)
     {
-        ++m_stats.data->discontinuities;
+        if (stats) ++stats->discontinuities;
         m_renderAssemblyCount = 0;
         m_renderReferenceValidFrom.store(m_renderReferenceWriteCounter.load(std::memory_order_relaxed),
                                          std::memory_order_release);
@@ -1789,8 +1845,17 @@ STDMETHODIMP CAecApoMFX::GetApoNotificationRegistrationInfo(_Out_writes_(*count)
 
     *apoNotifications = nullptr;
     *count = 0;
-    // Placeholder: no endpoint notifications yet.
+    if (!m_captureDevice) return S_OK;
 
+    auto *descriptor = static_cast<APO_NOTIFICATION_DESCRIPTOR *>(CoTaskMemAlloc(sizeof(APO_NOTIFICATION_DESCRIPTOR)));
+    if (!descriptor) return E_OUTOFMEMORY;
+    *descriptor = {};
+    descriptor->type = APO_NOTIFICATION_TYPE_SYSTEM_EFFECTS_PROPERTY_CHANGE;
+    auto &change = descriptor->audioSystemEffectsPropertyChange;
+    change.propertyStoreContext = AecSettings::kContext;
+    m_captureDevice.CopyTo(&change.device);
+    *apoNotifications = descriptor;
+    *count = 1;
     return S_OK;
 }
 
@@ -1799,7 +1864,34 @@ STDMETHODIMP CAecApoMFX::GetApoNotificationRegistrationInfo(_Out_writes_(*count)
 // Note that the APO will have to query each property once to get its initial value because this method is
 // only invoked when any of the properties have changed.
 STDMETHODIMP_(void)
-CAecApoMFX::HandleNotification(_In_ APO_NOTIFICATION * /* apoNotification */)
+CAecApoMFX::HandleNotification(_In_ APO_NOTIFICATION *apoNotification)
 {
-    // Notification handling not yet implemented
+    if (apoNotification->type != APO_NOTIFICATION_TYPE_SYSTEM_EFFECTS_PROPERTY_CHANGE) return;
+    const auto &change = apoNotification->audioSystemEffectsPropertyChange;
+    if (change.propertyStoreContext != AecSettings::kContext ||
+        change.propertyStoreType != AUDIO_SYSTEMEFFECTS_PROPERTYSTORE_TYPE_USER || !change.propertyStore)
+        return;
+
+    for (const auto &setting : AecSettings::kSettings)
+    {
+        if (!IsEqualPropertyKey(change.propertyKey, setting.key)) continue;
+        AecSettings::Values value;
+        if (FAILED(AecSettings::Read(change.propertyStore, setting, m_defaults, value))) return;
+
+        CComCritSecLock<CComAutoCriticalSection> lock(m_effectsLock);
+        const auto previous = m_settings.load(std::memory_order_relaxed);
+        auto current = previous;
+        current.*setting.field = value.*setting.field;
+        m_settings.store(current, std::memory_order_relaxed);
+        if (m_processing && previous.diagnostics != current.diagnostics)
+            m_stats.Enable(current.diagnostics != 0, m_audioSignalProcessingMode, m_sampleRateHz,
+                           m_renderSampleRateHz, m_hasAuxiliaryInput);
+        if ((previous.EchoPercent() != 0) != (current.EchoPercent() != 0) ||
+            (previous.NoisePercent() != 0) != (current.NoisePercent() != 0))
+        {
+            if (m_effectsEvent) SetEvent(m_effectsEvent);
+            if (m_controllableEvent) SetEvent(m_controllableEvent);
+        }
+        return;
+    }
 }

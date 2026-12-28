@@ -11,6 +11,8 @@ namespace StreamEffects
 {
     struct Effects
     {
+        bool hasAec = false;
+        bool hasNoiseSuppression = false;
         bool aec = false;
         bool noiseSuppression = false;
     };
@@ -28,33 +30,49 @@ namespace StreamEffects
         {
             for (UINT32 i = 0; i < count; ++i)
             {
-                if (list[i].state != AUDIO_EFFECT_STATE_ON) continue;
-                if (list[i].id == AUDIO_EFFECT_TYPE_ACOUSTIC_ECHO_CANCELLATION) effects.aec = true;
-                if (list[i].id == AUDIO_EFFECT_TYPE_NOISE_SUPPRESSION) effects.noiseSuppression = true;
+                const bool on = list[i].state == AUDIO_EFFECT_STATE_ON;
+                if (list[i].id == AUDIO_EFFECT_TYPE_ACOUSTIC_ECHO_CANCELLATION)
+                {
+                    effects.hasAec = true;
+                    effects.aec |= on;
+                }
+                if (list[i].id == AUDIO_EFFECT_TYPE_NOISE_SUPPRESSION)
+                {
+                    effects.hasNoiseSuppression = true;
+                    effects.noiseSuppression |= on;
+                }
             }
         }
         CoTaskMemFree(list);
         return hr;
     }
 
+    struct Mode { PCWSTR name; GUID id; };
+    inline const Mode kModes[] = {
+        {L"Communications", AUDIO_SIGNALPROCESSINGMODE_COMMUNICATIONS},
+        {L"Default", AUDIO_SIGNALPROCESSINGMODE_DEFAULT},
+        {L"Speech", AUDIO_SIGNALPROCESSINGMODE_SPEECH},
+    };
+
+    inline const AecCounters *MapCounters(PCWSTR endpoint, REFGUID mode)
+    {
+        wchar_t name[384];
+        if (wcslen(endpoint) >= 256) return nullptr;
+        AecMappingName(endpoint, mode, name);
+        HANDLE mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, name);
+        if (!mapping) return nullptr;
+        const auto *stats = static_cast<const AecCounters *>(
+            MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(AecCounters)));
+        CloseHandle(mapping);
+        return stats;
+    }
+
     inline bool PrintCounters(PCWSTR endpoint)
     {
-        const struct Mode { PCWSTR name; GUID id; } modes[] = {
-            {L"Communications", AUDIO_SIGNALPROCESSINGMODE_COMMUNICATIONS},
-            {L"Default", AUDIO_SIGNALPROCESSINGMODE_DEFAULT},
-            {L"Speech", AUDIO_SIGNALPROCESSINGMODE_SPEECH},
-        };
         bool found = false;
-        for (const Mode &mode : modes)
+        for (const Mode &mode : kModes)
         {
-            wchar_t name[384];
-            if (wcslen(endpoint) >= 256) break;
-            AecMappingName(endpoint, mode.id, name);
-            HANDLE mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, name);
-            if (!mapping) continue;
-            const auto *stats = static_cast<const AecCounters *>(
-                MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(AecCounters)));
-            CloseHandle(mapping);
+            const auto *stats = MapCounters(endpoint, mode.id);
             if (!stats) continue;
             if (stats->ready.load(std::memory_order_acquire))
             {
@@ -119,7 +137,7 @@ namespace StreamEffects
             CComHeapPtr<wchar_t> id;
             if (FAILED(device->GetId(&id)) || !PrintCounters(id))
             {
-                wprintf(L"  No Aec3Apo counters visible. Check the selected enhancement and processing mode.\n");
+                wprintf(L"  No Aec3Apo counters visible. Enable Stream diagnostics in More settings and keep the window open.\n");
             }
             client->Stop();
         }

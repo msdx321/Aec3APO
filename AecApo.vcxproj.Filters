@@ -37,6 +37,12 @@
     <ClInclude Include="src\SampleConverterSIMD.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="src\AecDiagnostics.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\AecSettings.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="src\VoiceEnhancer.h">
       <Filter>Header Files</Filter>
     </ClInclude>

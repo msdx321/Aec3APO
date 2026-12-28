@@ -183,6 +183,7 @@ cmake --build "$(ProjectDir)build\speexdsp" --config $(Configuration)
     <ClInclude Exclude="@(ClInclude)" Include="src\AecApo.h" />
     <ClInclude Exclude="@(ClInclude)" Include="src\Aec3.h" />
     <ClInclude Exclude="@(ClInclude)" Include="src\AecDiagnostics.h" />
+    <ClInclude Exclude="@(ClInclude)" Include="src\AecSettings.h" />
     <ClInclude Exclude="@(ClInclude)" Include="src\AecApoHsa.h" />
     <ClInclude Exclude="@(ClInclude)" Include="src\SampleConverter.h" />
     <ClInclude Exclude="@(ClInclude)" Include="src\SampleConverterSIMD.h" />

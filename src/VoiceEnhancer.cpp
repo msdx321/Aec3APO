@@ -27,10 +27,8 @@ namespace
     constexpr float kDeEsserAttackMs = 1.5f;
     constexpr float kDeEsserReleaseMs = 70.0f;
     constexpr float kDeEsserMinimumGain = 0.70794576f; // -3 dB
-    constexpr float kCompressorThreshold = 0.12589254f; // -18 dBFS
     constexpr float kCompressorAttackMs = 8.0f;
     constexpr float kCompressorReleaseMs = 120.0f;
-    constexpr float kMakeupGainDb = 1.5f;
     constexpr float kLimiterKnee = 0.85f;
     constexpr float kLimiterCeiling = 0.98f;
     constexpr float kMaximumInputMagnitude = 4.0f;
@@ -157,21 +155,21 @@ float VoiceEnhancer::ProcessDeEsser(float sample) noexcept
     return sample + (highBand * (deEsserGain - 1.0f));
 }
 
-void VoiceEnhancer::Initialize(int sampleRateHz, bool enabled) noexcept
+void VoiceEnhancer::ResetState() noexcept
 {
-    m_enabled = false;
     m_deEsserLowPassState = 0.0f;
     m_deEsserEnvelope = 0.0f;
-    m_deEsserHighBandScale = 0.0f;
     m_compressorEnvelope = 0.0f;
     m_highPass.Reset();
     m_bodyEqualizer.Reset();
     m_presenceEqualizer.Reset();
+}
 
-    if (!enabled || sampleRateHz <= 0)
-    {
-        return;
-    }
+void VoiceEnhancer::Initialize(int sampleRateHz, bool enabled) noexcept
+{
+    ResetState();
+    m_enabled = enabled;
+    m_deEsserHighBandScale = 0.0f;
 
     const float sampleRate = static_cast<float>(sampleRateHz);
     m_highPass.ConfigureHighPass(sampleRate, kHighPassFrequencyHz, kHighPassQ);
@@ -189,23 +187,34 @@ void VoiceEnhancer::Initialize(int sampleRateHz, bool enabled) noexcept
     m_deEsserReleaseCoefficient = TimeConstantCoefficient(kDeEsserReleaseMs, sampleRate);
     m_compressorAttackCoefficient = TimeConstantCoefficient(kCompressorAttackMs, sampleRate);
     m_compressorReleaseCoefficient = TimeConstantCoefficient(kCompressorReleaseMs, sampleRate);
-    m_makeupGain = DecibelsToLinear(kMakeupGainDb);
-    m_enabled = true;
+    m_threshold = 0.0f;
 }
 
-void VoiceEnhancer::Process(float *samples, size_t sampleCount) noexcept
+void VoiceEnhancer::Process(float *samples, size_t sampleCount, bool enabled, int gainHalfDb, int thresholdDb) noexcept
 {
-    if (!m_enabled || samples == nullptr || sampleCount == 0)
+    if ((!enabled && !m_enabled) || samples == nullptr || sampleCount == 0)
     {
         return;
     }
 
+    // Ramp gain and threshold over the same frame as the bypass crossfade.
+    const bool adjust = gainHalfDb != m_gainHalfDb || thresholdDb != m_thresholdDb || m_threshold == 0.0f;
+    const float gain = adjust ? DecibelsToLinear(gainHalfDb * 0.5f) : m_makeupGain;
+    const float threshold = adjust ? DecibelsToLinear(static_cast<float>(thresholdDb)) : m_threshold;
+    if (m_threshold == 0.0f)
+    {
+        m_makeupGain = gain;
+        m_threshold = threshold;
+    }
+    const bool switching = enabled != m_enabled;
+    const float step = 1.0f / static_cast<float>(sampleCount);
     for (size_t i = 0; i < sampleCount; ++i)
     {
         float sample = std::isfinite(samples[i])
                            ? (std::clamp)(samples[i], -kMaximumInputMagnitude, kMaximumInputMagnitude)
                            : 0.0f;
         FlushSmallState(sample);
+        const float dry = sample;
         sample = m_highPass.Process(sample);
         sample = m_bodyEqualizer.Process(sample);
         sample = m_presenceEqualizer.Process(sample);
@@ -219,11 +228,29 @@ void VoiceEnhancer::Process(float *samples, size_t sampleCount) noexcept
             (envelopeCoefficient * m_compressorEnvelope) + ((1.0f - envelopeCoefficient) * detector);
 
         // The square root gives a 2:1 slope above the threshold.
-        const float compressorGain = m_compressorEnvelope > kCompressorThreshold
-                                         ? std::sqrt(kCompressorThreshold / m_compressorEnvelope)
+        const float progress = static_cast<float>(i + 1) * step;
+        const float limit = adjust ? std::lerp(m_threshold, threshold, progress) : threshold;
+        const float makeup = adjust ? std::lerp(m_makeupGain, gain, progress) : gain;
+        const float compressorGain = m_compressorEnvelope > limit
+                                         ? std::sqrt(limit / m_compressorEnvelope)
                                          : 1.0f;
-        samples[i] = SoftLimit(sample * compressorGain * m_makeupGain);
+        samples[i] = SoftLimit(sample * compressorGain * makeup);
+        if (switching)
+        {
+            samples[i] = std::lerp(dry, samples[i], enabled ? progress : 1.0f - progress);
+        }
         FlushSmallState(samples[i]);
+    }
+
+    m_gainHalfDb = gainHalfDb;
+    m_thresholdDb = thresholdDb;
+    m_makeupGain = gain;
+    m_threshold = threshold;
+    m_enabled = enabled;
+    if (!enabled)
+    {
+        ResetState();
+        return;
     }
 
     m_highPass.FlushDenormals();

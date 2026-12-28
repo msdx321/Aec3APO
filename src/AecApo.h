@@ -21,6 +21,7 @@
 
 #include "Aec3.h"
 #include "AecDiagnostics.h"
+#include "AecSettings.h"
 #include "SampleFifo.h"
 #include "VoiceEnhancer.h"
 #include <memory>
@@ -207,8 +208,27 @@ private:
     void CopyRnnoiseOutputToCapture(std::vector<float> &captureFrameScratch);
     void ProcessRnnoiseFrame(std::vector<float> &captureFrameScratch);
 
-    CComPtr<IAudioProcessingObjectLoggingService> m_apoLoggingService;
+    struct EffectMix
+    {
+        void Initialize(size_t latency, size_t frameSize, int percent);
+        void SaveInput(const std::vector<float> &frame);
+        void Blend(std::vector<float> &frame, int percent);
+
+        std::vector<float> history;
+        size_t cursor = 0;
+        int previous = 100;
+    };
+
+    CComPtr<IMMDevice> m_captureDevice;
+    AecSettings::Values m_defaults;
+    std::atomic<AecSettings::Values> m_settings{};
+    CComAutoCriticalSection m_effectsLock;
+    CHandle m_effectsEvent;
+    CHandle m_controllableEvent;
+    EffectMix m_echoMix;
+    EffectMix m_noiseMix;
     AecDiagnostics m_stats;
+    bool m_processing = false; // Guarded by m_effectsLock together with the diagnostics mapping.
     SampleFifo m_outputFifo;
     UINT32 m_maxRenderFrames = 0;
     HNSTIME m_latency = 0;
