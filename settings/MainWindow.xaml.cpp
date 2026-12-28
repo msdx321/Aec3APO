@@ -1,0 +1,183 @@
+#include "pch.h"
+#include "MainWindow.xaml.h"
+#include "MainWindow.g.cpp"
+#include "MainWindow.xaml.g.hpp"
+#include <winrt/Microsoft.UI.Interop.h>
+#include <chrono>
+#include <cmath>
+#include <format>
+
+namespace winrt::Aec3ApoSettings::implementation
+{
+    using namespace Microsoft::UI::Xaml;
+    using namespace Microsoft::UI::Xaml::Controls;
+    using namespace std::chrono_literals;
+
+    MainWindow::MainWindow()
+    {
+        check_hresult(m_audio.Open());
+        InitializeComponent();
+        if (const auto icon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1)))
+            AppWindow().SetIcon(Microsoft::UI::GetIconIdFromIcon(icon));
+        AppWindow().TitleBar().PreferredTheme(Microsoft::UI::Windowing::TitleBarTheme::UseDefaultAppMode);
+        HWND hwnd{};
+        check_hresult(this->try_as<IWindowNative>()->get_WindowHandle(&hwnd));
+        const int dpi = GetDpiForWindow(hwnd);
+        AppWindow().ResizeClient({MulDiv(640, dpi, 96), MulDiv(602, dpi, 96)});
+        DeviceName().Text(m_audio.Name());
+
+        // Limit CAPX commits during a drag, including keyboard repeats. Keep the final value.
+        m_saveTimer.Interval(60ms);
+        m_saveTimer.Tick([this](auto const &, auto const &) { SaveChanges(); });
+        m_streamTimer.Interval(500ms);
+        m_streamTimer.Tick([this](auto const &, auto const &)
+        {
+            if (!m_closed && m_audio.Values().diagnostics) StreamStatus().Text(m_audio.StreamStatus());
+        });
+
+        BindEffects();
+        ShowValues();
+        Diagnostics().Click([this](auto const &, auto const &)
+        {
+            m_edits.diagnostics = Diagnostics().IsChecked().Value();
+            SaveChanges();
+            UpdateDiagnostics();
+        });
+        ResetButton().Click([this](auto const &, auto const &) { ConfirmReset(); });
+        CloseButton().Click([this](auto const &, auto const &) { Close(); });
+        Closed([this](auto const &, auto const &) { OnClosed(); });
+    }
+
+    void MainWindow::BindEffects()
+    {
+        auto bindSwitch = [this](ToggleSwitch const &control, AecSettings::Setting setting)
+        {
+            control.Toggled([this, setting](Windows::Foundation::IInspectable const &sender, auto const &)
+            {
+                if (m_updating || m_closed) return;
+                m_edits.*setting.field = sender.as<ToggleSwitch>().IsOn();
+                SaveChanges();
+            });
+        };
+        bindSwitch(EchoSwitch(), AecSettings::kEchoCancellation);
+        bindSwitch(NoiseSwitch(), AecSettings::kNoiseSuppression);
+        bindSwitch(VoiceSwitch(), AecSettings::kVoiceEnhancer);
+
+        auto bindSlider = [this](Slider const &slider, TextBlock const &readout, AecSettings::Setting setting,
+                                 double scale, std::wstring_view format)
+        {
+            slider.Minimum(setting.minimum * scale);
+            slider.Maximum(setting.maximum * scale);
+            slider.StepFrequency(scale);
+            slider.SmallChange(scale);
+            slider.LargeChange(5 * scale);
+            auto update = [readout, format](double value)
+            {
+                readout.Text(std::vformat(format, std::make_wformat_args(value)));
+            };
+            slider.ValueChanged([this, update, setting, scale](auto const &, auto const &args)
+            {
+                update(args.NewValue());
+                if (m_updating || m_closed) return;
+                m_edits.*setting.field = static_cast<int8_t>(std::lround(args.NewValue() / scale));
+                if (!m_saveTimer.IsEnabled()) m_saveTimer.Start();
+            });
+            update(slider.Value());
+        };
+        bindSlider(EchoMix(), EchoMixValue(), AecSettings::kEchoMix, 1, L"{:.0f}%");
+        bindSlider(NoiseMix(), NoiseMixValue(), AecSettings::kNoiseMix, 1, L"{:.0f}%");
+        bindSlider(Gain(), GainValue(), AecSettings::kGain, 0.5, L"{:+.1f} dB");
+        bindSlider(Threshold(), ThresholdValue(), AecSettings::kThreshold, 1, L"{:.0f} dBFS");
+    }
+
+    void MainWindow::OnClosed()
+    {
+        m_closed = true;
+        m_saveTimer.Stop();
+        m_streamTimer.Stop();
+        m_edits.diagnostics = 0;
+        const HRESULT hr = m_audio.Save(m_edits);
+        if (FAILED(hr))
+        {
+            // A failed slider write should not leave diagnostics running.
+            auto last = m_audio.Values();
+            last.diagnostics = 0;
+            m_audio.Save(last);
+            const auto message = std::format(L"Could not save final microphone settings (0x{:08X}).", ULONG(hr));
+            MessageBoxW(nullptr, message.c_str(), L"Aec3Apo Settings", MB_OK | MB_ICONERROR);
+        }
+    }
+
+    void MainWindow::ShowValues()
+    {
+        m_updating = true;
+        m_edits = m_audio.Values();
+        EchoSwitch().IsOn(m_edits.echoCancellation != 0);
+        NoiseSwitch().IsOn(m_edits.noiseSuppression != 0);
+        VoiceSwitch().IsOn(m_edits.voiceEnhancer != 0);
+        EchoMix().Value(m_edits.echoMix);
+        NoiseMix().Value(m_edits.noiseMix);
+        Gain().Value(m_edits.gainHalfDb * 0.5);
+        Threshold().Value(m_edits.thresholdDb);
+        Diagnostics().IsChecked(m_edits.diagnostics != 0);
+        m_updating = false;
+    }
+
+    void MainWindow::SaveChanges()
+    {
+        m_saveTimer.Stop();
+        if (m_closed) return;
+        const HRESULT hr = m_audio.Save(m_edits);
+        if (FAILED(hr))
+        {
+            ShowValues();
+            ReportError(L"Saving microphone settings", hr);
+        }
+        else ErrorBar().IsOpen(false);
+    }
+
+    void MainWindow::UpdateDiagnostics()
+    {
+        const bool enabled = m_audio.Values().diagnostics != 0;
+        StreamPanel().Visibility(enabled ? Visibility::Visible : Visibility::Collapsed);
+        if (enabled)
+        {
+            StreamStatus().Text(m_audio.StreamStatus());
+            m_streamTimer.Start();
+        }
+        else m_streamTimer.Stop();
+    }
+
+    void MainWindow::ReportError(PCWSTR action, HRESULT hr)
+    {
+        ErrorBar().Message(std::format(L"{} failed (0x{:08X}).", action, ULONG(hr)));
+        ErrorBar().IsOpen(true);
+    }
+
+    fire_and_forget MainWindow::ConfirmReset()
+    {
+        auto lifetime = get_strong();
+        try
+        {
+            ContentDialog dialog;
+            dialog.XamlRoot(Content().XamlRoot());
+            dialog.Title(box_value(L"Restore defaults?"));
+            dialog.Content(box_value(L"Reset all Aec3Apo effects and levels for this microphone and turn off stream diagnostics."));
+            dialog.PrimaryButtonText(L"Restore defaults");
+            dialog.CloseButtonText(L"Cancel");
+            dialog.DefaultButton(ContentDialogButton::Close);
+            if (co_await dialog.ShowAsync() != ContentDialogResult::Primary || m_closed) co_return;
+
+            m_saveTimer.Stop();
+            const HRESULT hr = m_audio.RestoreDefaults();
+            if (FAILED(hr)) ReportError(L"Restoring defaults", hr);
+            else ErrorBar().IsOpen(false);
+            ShowValues();
+            UpdateDiagnostics();
+        }
+        catch (const hresult_error &error)
+        {
+            if (!m_closed) ReportError(L"Restoring defaults", error.code());
+        }
+    }
+}
