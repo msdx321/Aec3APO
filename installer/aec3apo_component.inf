@@ -52,6 +52,7 @@ HKR,,FriendlyName,,%Apo.ComponentDesc%
 HKR,EffectPackRegistration\%EFFECT_CLSID%,%PKEY_FX_EffectPackSchema_Version%, ,%PKEY_FX_EffectPack_Schema_Internal_V1%
 HKR,EffectPackRegistration\%EFFECT_CLSID%,%PKEY_ItemNameDisplay%, ,%Effect_Pack_FriendlyName%
 HKR,EffectPackRegistration\%EFFECT_CLSID%,%PKEY_FX_Author%, ,%Effect_Pack_Author%
+HKR,EffectPackRegistration\%EFFECT_CLSID%,%PKEY_FX_SupportAppLauncher%,%REG_SZ%,"aec3apo://"
 HKR,EffectPackRegistration\%EFFECT_CLSID%,%PKEY_FX_MEP_UserInterfaceClsid%,%REG_SZ%,%HSA_COM_CLASS_CLSID%
 HKR,EffectPackRegistration\%EFFECT_CLSID%,%PKEY_FX_VersionMajor%, %REG_DWORD%, 1
 HKR,EffectPackRegistration\%EFFECT_CLSID%,%PKEY_FX_VersionMinor%, %REG_DWORD%, 1
@@ -59,6 +60,13 @@ HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties,%PKEY_FX_ApplyToCapture%,
 HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties,%PKEY_FX_Enumerator%,%REG_MULTI_SZ%,"*"
 HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties,%PKEY_FX_Association%,%REG_MULTI_SZ%,%KSNODETYPE_MICROPHONE%,%KSNODETYPE_DESKTOP_MICROPHONE%,%KSNODETYPE_PERSONAL_MICROPHONE%,%KSNODETYPE_OMNI_DIRECTIONAL_MICROPHONE%,%KSNODETYPE_MICROPHONE_ARRAY%,%KSNODETYPE_PROCESSING_MICROPHONE_ARRAY%,%KSNODETYPE_HEADSET%,%KSNODETYPE_HFP_SIDEBAND_HEADSET%,%KSNODETYPE_HEADSET_MICROPHONE%,%KSNODETYPE_ECHO_CANCELING_SPEAKERPHONE%,%KSNODETYPE_ECHO_SUPPRESSING_SPEAKERPHONE%,%KSNODETYPE_SPEAKERPHONE_NO_ECHO_REDUCTION%
 HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties\FX\0\%AEC_EFFECTPACK_APO_MFX_CONTEXT%\Default,%PKEY_MFX_AEC_Effect_State%,%REG_DWORD%,0xffffffff
+HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties\FX\0\%AEC_EFFECTPACK_APO_MFX_CONTEXT%\Default,%PKEY_MFX_VoiceEnhancer%,%REG_DWORD%,1
+HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties\FX\0\%AEC_EFFECTPACK_APO_MFX_CONTEXT%\Default,%PKEY_MFX_EchoCancellation%,%REG_DWORD%,1
+HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties\FX\0\%AEC_EFFECTPACK_APO_MFX_CONTEXT%\Default,%PKEY_MFX_NoiseSuppression%,%REG_DWORD%,1
+HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties\FX\0\%AEC_EFFECTPACK_APO_MFX_CONTEXT%\Default,%PKEY_MFX_EchoMix%,%REG_DWORD%,100
+HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties\FX\0\%AEC_EFFECTPACK_APO_MFX_CONTEXT%\Default,%PKEY_MFX_NoiseMix%,%REG_DWORD%,100
+HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties\FX\0\%AEC_EFFECTPACK_APO_MFX_CONTEXT%\Default,%PKEY_MFX_GainHalfDb%,%REG_DWORD%,3
+HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties\FX\0\%AEC_EFFECTPACK_APO_MFX_CONTEXT%\Default,%PKEY_MFX_ThresholdDb%,%REG_DWORD%,0xffffffee
 HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties\FX\0\%AEC_EFFECTPACK_APO_MFX_CONTEXT%\Default,%PKEY_MFX_AEC_Default_Effect_Description%,%REG_SZ%,"Acoustic echo cancellation for capture devices"
 HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties\FX\0\%AEC_EFFECTPACK_APO_MFX_CONTEXT%\User
 HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties,%PKEY_FX_ModeEffectClsid%,,%AEC_EFFECTPACK_FX_MODE_CLSID%
@@ -121,6 +129,7 @@ KSNODETYPE_SPEAKERPHONE_NO_ECHO_REDUCTION                = "{DFF21DE3-F70F-11D0-
 PKEY_ItemNameDisplay                                     = "{B725F130-47EF-101A-A5F1-02608C9EEBAC},10"
 PKEY_AudioEndpoint_Association                           = "{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E},2"
 PKEY_FX_Association                                      = "{D04E05A6-594B-4FB6-A80D-01AF5EED7D1D},0"
+PKEY_FX_SupportAppLauncher                               = "{D04E05A6-594B-4FB6-A80D-01AF5EED7D1D},21"
 PKEY_FX_Enumerator                                       = "{D04E05A6-594B-4FB6-A80D-01AF5EED7D1D},23"
 PKEY_FX_VersionMajor                                     = "{D04E05A6-594B-4FB6-A80D-01AF5EED7D1D},24"
 PKEY_FX_VersionMinor                                     = "{D04E05A6-594B-4FB6-A80D-01AF5EED7D1D},25"
@@ -135,6 +144,13 @@ PKEY_CompositeFX_ModeEffectClsid                         = "{D04E05A6-594B-4FB6-
 PKEY_MFX_ProcessingModes_Supported_For_Streaming         = "{D3993A3F-99C2-4402-B5EC-A92A0367664B},6"
 PKEY_MFX_AEC_Default_Effect_Description                  = "{2ED8DC96-F805-4AFA-B5CA-B4A9269DE482},2"
 PKEY_MFX_AEC_Effect_State                                = "{2ED8DC96-F805-4AFA-B5CA-B4A9269DE482},1"
+PKEY_MFX_VoiceEnhancer                                   = "{2ED8DC96-F805-4AFA-B5CA-B4A9269DE482},3"
+PKEY_MFX_EchoCancellation                                = "{2ED8DC96-F805-4AFA-B5CA-B4A9269DE482},4"
+PKEY_MFX_NoiseSuppression                                = "{2ED8DC96-F805-4AFA-B5CA-B4A9269DE482},5"
+PKEY_MFX_EchoMix                                         = "{2ED8DC96-F805-4AFA-B5CA-B4A9269DE482},6"
+PKEY_MFX_NoiseMix                                        = "{2ED8DC96-F805-4AFA-B5CA-B4A9269DE482},7"
+PKEY_MFX_GainHalfDb                                      = "{2ED8DC96-F805-4AFA-B5CA-B4A9269DE482},8"
+PKEY_MFX_ThresholdDb                                     = "{2ED8DC96-F805-4AFA-B5CA-B4A9269DE482},9"
 AUDIO_SIGNALPROCESSINGMODE_DEFAULT                       = "{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}"
 AUDIO_SIGNALPROCESSINGMODE_COMMUNICATIONS                = "{98951333-B9CD-48B1-A0A3-FF40682D73F7}"
 AUDIO_SIGNALPROCESSINGMODE_SPEECH                        = "{FC1CFC9B-B9D6-4CFA-B5E0-4BB2166878B2}"

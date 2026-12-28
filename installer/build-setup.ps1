@@ -151,8 +151,23 @@ $version = $match.Matches[0].Groups[1].Value
 $parts = $version -split '\.'
 
 Copy-Item -LiteralPath (Join-Path $setupSource "Aec3ApoSetup.rc"), (Join-Path $setupSource "Aec3ApoSetup.manifest"), (Join-Path $setupSource "resource.h") -Destination $stage
+Copy-Item -LiteralPath (Join-Path $RepoRoot "settings\Aec3Apo.ico") -Destination $stage
 $exe = Join-Path $OutputDir "Aec3ApoSetup.exe"
 $vcvars = Find-VcVars
+$settings = Join-Path $stage "Aec3ApoSettings.exe"
+$settingsOutput = Join-Path $RepoRoot "build\settings\$Platform\$Configuration"
+$buildSettings = "`"$vcvars`" >nul 2>&1 && " +
+    "MSBuild.exe `"$RepoRoot\settings\Aec3ApoSettings.vcxproj`" /restore /v:quiet /nologo " +
+    "/p:Configuration=$Configuration /p:Platform=$Platform"
+cmd /c $buildSettings
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to build the settings application."
+}
+foreach ($file in "Aec3ApoSettings.exe", "Aec3ApoSettings.pri", "App.xbf", "MainWindow.xbf", "Microsoft.WindowsAppRuntime.Bootstrap.dll") {
+    Copy-Item -LiteralPath (Join-Path $settingsOutput $file) -Destination $stage
+}
+Invoke-Checked -FilePath $signtool -ArgumentList ($signArgs + @($settings))
+
 $defines = "/d AEC_VERSION_MAJOR=$($parts[0]) /d AEC_VERSION_MINOR=$($parts[1]) /d AEC_VERSION_BUILD=$($parts[2]) /d AEC_VERSION_REVISION=$($parts[3]) /d AEC_VERSION_STRING=\`"$version\`""
 $build = "`"$vcvars`" >nul 2>&1 && cd /d `"$stage`" && " +
     "rc /nologo $defines /fo Aec3ApoSetup.res Aec3ApoSetup.rc && " +

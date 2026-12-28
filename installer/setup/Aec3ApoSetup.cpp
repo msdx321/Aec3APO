@@ -42,6 +42,9 @@ namespace
     constexpr wchar_t kComponentInf[] = L"aec3apo_component.inf";
     constexpr wchar_t kExtensionInf[] = L"aec3apo_extension.inf";
     constexpr wchar_t kSetupExeName[] = L"Aec3ApoSetup.exe";
+    constexpr wchar_t kSettingsExeName[] = L"Aec3ApoSettings.exe";
+    constexpr wchar_t kProtocolKey[] = L"SOFTWARE\\Classes\\aec3apo";
+    constexpr wchar_t kCommandKey[] = L"SOFTWARE\\Classes\\aec3apo\\shell\\open\\command";
 
     constexpr int kExitAttachmentFailed = 1604;
     constexpr int kExitSuccess = 0;
@@ -57,6 +60,11 @@ namespace
 
     constexpr PayloadFile kPayload[] = {
         {IDR_PAYLOAD_DIAGNOSTICS, L"AecEndpointFx.exe"},
+        {IDR_PAYLOAD_SETTINGS, kSettingsExeName},
+        {IDR_SETTINGS_BOOTSTRAP, L"Microsoft.WindowsAppRuntime.Bootstrap.dll"},
+        {IDR_SETTINGS_PRI, L"Aec3ApoSettings.pri"},
+        {IDR_SETTINGS_APP, L"App.xbf"},
+        {IDR_SETTINGS_WINDOW, L"MainWindow.xbf"},
         {IDR_PAYLOAD_COMPONENT_INF, kComponentInf},
         {IDR_PAYLOAD_EXTENSION_INF, kExtensionInf},
         {IDR_PAYLOAD_CATALOG, L"aec3apo.cat"},
@@ -565,6 +573,29 @@ namespace
         HKEY m_key = nullptr;
     };
 
+    HRESULT ConfigureSettingsProtocol(bool install)
+    {
+        const std::wstring command = L"\"" + PackageDir() + L"\\" + kSettingsExeName + L"\" \"%1\"";
+        RegKey protocol, handler;
+        if (protocol.Open(HKEY_LOCAL_MACHINE, kProtocolKey))
+        {
+            const bool ours = handler.Open(HKEY_LOCAL_MACHINE, kCommandKey) && handler.GetString(nullptr) == command;
+            if (!ours) return install ? HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS) : S_OK;
+            if (!install) return HRESULT_FROM_WIN32(RegDeleteTreeW(HKEY_LOCAL_MACHINE, kProtocolKey));
+        }
+        else if (!install) return S_OK;
+
+        HRESULT hr = handler.Create(HKEY_LOCAL_MACHINE, kCommandKey);
+        if (FAILED(hr)) return hr;
+        handler.SetString(nullptr, command);
+        if (FAILED(handler.status)) return handler.status;
+        hr = protocol.Create(HKEY_LOCAL_MACHINE, kProtocolKey);
+        if (FAILED(hr)) return hr;
+        protocol.SetString(nullptr, L"URL:Aec3Apo Settings");
+        protocol.SetString(L"URL Protocol", L"");
+        return protocol.status;
+    }
+
     // --- Audio services --------------------------------------------------------------------------
 
     bool WaitForServiceState(SC_HANDLE service, DWORD state)
@@ -853,6 +884,13 @@ namespace
             return result;
         }
 
+        result.hr = ConfigureSettingsProtocol(true);
+        if (FAILED(result.hr))
+        {
+            result.details = L"Driver installed. Could not register the aec3apo settings link.";
+            return result;
+        }
+
         const HRESULT configured = RunOnMtaThread([&] {
             EndpointFx::Session session;
             HRESULT hr = session.Open();
@@ -912,7 +950,7 @@ namespace
                         hr = StreamEffects::Probe(device, effects, false);
                         if (SUCCEEDED(hr))
                         {
-                            if (effects.aec && effects.noiseSuppression) return S_OK;
+                            if (effects.hasAec && effects.hasNoiseSuppression) return S_OK;
                             hr = HRESULT_FROM_WIN32(ERROR_NOT_READY);
                         }
                     }
@@ -928,7 +966,7 @@ namespace
                                  L"on the communications stream. Run AecEndpointFx diagnose.";
                 return result;
             }
-            result.details = L"Attached to " + target.name + L". Windows reports AEC and noise suppression on.";
+            result.details = L"Attached to " + target.name + L". Windows reports AEC and noise suppression available.";
         }
         else
         {
@@ -1028,6 +1066,13 @@ namespace
         if (FAILED(result.hr))
         {
             result.details = L"Device cleanup or audio service restart failed. Retry uninstall.";
+            return result;
+        }
+
+        result.hr = ConfigureSettingsProtocol(false);
+        if (FAILED(result.hr))
+        {
+            result.details = L"Could not remove the aec3apo settings link.";
             return result;
         }
 
