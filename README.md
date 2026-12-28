@@ -1,49 +1,78 @@
 # Aec3Apo
 
-I kicked off this project because I wanted hands-free gaming and chat without living in my earphones.
+I built Aec3Apo so I could play games and chat over speakers without wearing earphones or sending game audio back to everyone in the call.
 
-Aec3Apo is a Windows Audio Processing Object (APO) for capture endpoints (microphones). It applies acoustic echo cancellation using WebRTC AEC3, noise suppression using RNNoise, and low-latency voice enhancement. Processed output is mono. RAW capture preserves the original channels and samples.
+Aec3Apo runs in the Windows 11 microphone pipeline as an Audio Processing Object (APO). WebRTC AEC3 cancels speaker echo, RNNoise reduces background noise, and Voice Enhancer adjusts voice level and compression. You can tune each microphone separately in Windows Settings.
 
-## Build requirements
+**Releases contain source code only.** Build and sign the installer on your own PC. The release workflow never needs your signing certificate or private key.
 
-- Windows 11 x64 build 26100 or later for installation.
-- Visual Studio 2026 (v18) with Desktop development with C++.
-- Windows Driver Kit 28000. The NuGet package target is `Microsoft.Windows.WDK.x64` `10.0.28000.1839`; an installed SDK/WDK `10.0.28000.0` is used as the local fallback.
-- CMake 3.20+ (for the AEC3, SpeexDSP and RNNoise helper builds)
+## Get the source
 
-Submodules
-- `git submodule update --init --recursive`
+Download **`Aec3Apo-<version>-source.zip`** from [Releases](https://github.com/msdx321/Aec3APO/releases) and extract it. This archive includes all four submodules. GitHub's automatic **Source code (zip)** and **Source code (tar.gz)** downloads omit their contents.
 
-RNNoise model
-- `rnnoise_model\\rnnoise_data.c` and `rnnoise_model\\rnnoise_data.h` must exist (built into rnnoise.lib).
+Alternatively, clone the repository with its dependencies.
 
-Build (x64)
-- Open `AecApo.sln` in Visual Studio 2026 and build `Release|x64`, or run:
-  `& 'C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\amd64\MSBuild.exe' AecApo.sln /p:Configuration=Release /p:Platform=x64 /m`
-- MSBuild invokes CMake to build AEC3, SpeexDSP and RNNoise into `build\aec3`, `build\speexdsp` and `build\rnnoise`. SpeexDSP is only used for resampling.
+```powershell
+git clone --recurse-submodules https://github.com/msdx321/Aec3APO.git
+cd Aec3APO
+```
 
-## Install and choose a microphone
+If you already have a clone, run `git submodule update --init --recursive` after switching versions. The RNNoise model is included in `rnnoise_model`.
 
-Run `installer\build-setup.ps1 -NoTimestamp` after building Release to create a private, offline-signed `build\installer\Aec3ApoSetup.exe`. Setup needs elevation, trusts the test certificate in the machine Root and TrustedPublisher stores, and may briefly interrupt audio.
+## Build locally
 
-The setup build also restores NuGet packages and builds the WinUI 3 settings app from `settings\Aec3ApoSettings.vcxproj`. Only the settings app needs the shared [Windows App Runtime 2.7.2 (x64)](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads) and the x64 Visual C++ runtime. The installer leaves shared runtimes in place.
+You need Windows 11 x64 build 26100 or later to install Aec3Apo. For the build, install the following tools.
 
-- **Windows audio enhancements** registers the Effect Pack with its device and removes earlier direct attachments. Choose Aec3Apo in **Settings → System → Sound → Microphone → Audio enhancements**.
-- **Attach to a microphone** works when Settings hides the effect. Setup enables audio enhancements on that endpoint, saves its prior settings, and refuses to replace a different mode effect or composite chain. Only direct attachment adds machine-wide APO and COM registrations.
-- Reopen setup to change microphones or repair the installation. Uninstall from Installed apps or use `/uninstall`. Setup restores the settings it changed and removes trust it added. If a device cannot be restored, reconnect it and retry.
+- Visual Studio 2026 with **Desktop development with C++**, the v145 toolset and ATL for x64.
+- Windows SDK and WDK 10.0.28000.0, including `Inf2Cat.exe` and `SignTool.exe`.
+- [CMake 4.2 or newer](https://cmake.org/cmake/help/latest/generator/Visual%20Studio%2018%202026.html) for the Visual Studio 2026 generator.
 
-For unattended installs use `/quiet /attach` for the default communications microphone, `/quiet /endpoint "<id>"` for a specific device, or `/quiet` alone for Windows-managed selection. Exit codes are 0 for success, 3010 for reboot required, 1602 for cancellation, 1603 for failure, and 1604 for a driver installed with an attachment or verification problem. See `%TEMP%\Aec3ApoSetup.log`.
+Open **Developer PowerShell for VS 2026** in the source directory. Run each command after the previous one succeeds.
 
-## Adjust microphone processing
+```powershell
+msbuild .\AecApo.sln /restore /m /p:Configuration=Release /p:Platform=x64
+.\installer\build-setup.ps1 -NoTimestamp
+```
 
-Select **Aec3Apo** under **Audio enhancements**, expand the row and open **More settings**. Changes apply immediately and are saved for that microphone. **Restore defaults** resets all three effects and their levels for this microphone and turns diagnostics off.
+MSBuild builds the APO and its audio libraries. The second command restores the WinUI 3 packages, builds the settings app and endpoint tool, and produces **`build\installer\Aec3ApoSetup.exe`**.
 
-- **Echo cancellation** and **Noise suppression** each mix the processed signal with the time-aligned input to that stage. Both default to 100%. Switching a stage off bypasses its output and keeps its saved mix. Both processors keep running to maintain timing and avoid replaying buffered audio when re-enabled.
-- **Voice Enhancer** applies output gain before the limiter (default +1.5 dB). Lowering the compressor threshold (default −18 dBFS) brings more of the voice under 2:1 compression.
+The script reuses a local test signing certificate from `CurrentUser\My` when possible. It creates a new one if none matches or the selected certificate has less than a year left. To keep the same certificate across builds, use the same Windows account and retain its private key. Only the public certificate goes into the installer.
 
-## Check the active stream
+## Install and select a microphone
 
-Turn on **Stream diagnostics** in **More settings** and keep the window open to see the applied settings and capture frame counts. Diagnostics are off by default. Unchecking the box or closing the window stops counting frames, timing callbacks and polling for updates.
+> [!IMPORTANT]
+> Run only an installer you trust. Setup requires administrator privileges and adds its test certificate to the machine's **Trusted Root Certification Authorities** and **Trusted Publishers** stores if missing. It may briefly interrupt audio.
+
+The settings app needs the [Windows App Runtime 2.7.2 (x64)](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads) and the [Visual C++ Redistributable (x64)](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist). Setup leaves these shared runtimes in place.
+
+1. Run `build\installer\Aec3ApoSetup.exe` and select **Use Windows audio enhancements**.
+2. Open **Settings → System → Sound** and select your microphone under **Input**.
+3. Choose **Aec3Apo** under **Audio enhancements**. Expand the row and select **More settings**.
+
+If Windows doesn't list Aec3Apo, run Setup again and select **Attach to** followed by your microphone's name. This enables enhancements on that device and saves its previous settings. Setup refuses to overwrite a conflicting effect. Choosing the Windows option again removes direct attachments.
+
+## Tune your microphone
+
+Changes take effect immediately and are saved for the selected microphone. All three effects start enabled.
+
+| Control | Default | What to adjust |
+| --- | ---: | --- |
+| Echo cancellation mix | 100% | Keep it high if callers hear your speakers. Lower it to blend some of the original signal back in. |
+| Noise suppression mix | 100% | Lower it if RNNoise makes your voice sound unnatural. |
+| Output gain | +1.5 dB | Raise or lower the voice level before the limiter. |
+| Compressor threshold | −18 dBFS | Lower it to compress more of your voice at a 2:1 ratio. |
+
+Turning off echo cancellation or noise suppression preserves its mix setting. Both processors keep running to maintain timing when you switch them back on. **Restore defaults** resets all controls for this microphone and turns diagnostics off.
+
+Aec3Apo processes Default, Communications and Speech streams. Processed output is mono, with 41 ms of reported latency at 48 kHz. RAW capture preserves the original channels and samples with no added processing latency.
+
+## Check that it works
+
+While an app is using the microphone, turn on **Stream diagnostics** in **More settings**. Look for an active stream with the settings you chose and a rising frame count. The count tracks microphone input, so it keeps increasing even when you turn an effect off.
+
+Diagnostics are off by default. Closing the window or clearing the checkbox stops frame counting, callback timing and polling.
+
+For a command-line check, run the following in PowerShell.
 
 ```powershell
 $fx = "$env:ProgramFiles\Aec3Apo\Package\AecEndpointFx.exe"
@@ -51,19 +80,33 @@ $fx = "$env:ProgramFiles\Aec3Apo\Package\AecEndpointFx.exe"
 & $fx diagnose
 ```
 
-`status --all` lists registrations, device IDs, and current bindings without opening the microphone. `diagnose` opens the default communications microphone for 1.5 seconds without saving samples. Pass an endpoint ID to inspect a different microphone.
+`status --all` lists device IDs and bindings without opening a microphone. With diagnostics enabled and a stream active, run it twice during speaker playback and compare the `render frames` and `matched` counts. Both should increase. Zero reference packets during silence are normal.
 
-Windows reports effects across all providers. With diagnostics enabled, look for **Aec3Apo Communications** to confirm this APO is processing audio. During playback, the render frame and match counts should increase. Zero reference packets during silence are normal. Counters contain no audio.
+`diagnose` opens the default communications microphone for 1.5 seconds without saving samples. Pass a device ID after `diagnose` to check a different microphone.
 
-## Audio pipeline
+<details>
+<summary>Local audio checks for developers</summary>
 
-The APO processes Default, Communications, and Speech modes. It accepts up to 16 input channels at 8, 16, 32, or 48 kHz. A bounded queue pairs each 10 ms capture frame with an unused render reference within 120 ms of the target timestamp. A playback gap resets reference assembly. Without a matching reference, the APO feeds silence so that AEC3 can keep tracking the echo delay.
+After building the Release DLL, run `.\tests\smoke\run-smoke.ps1` for an offline check. It requires no driver installation and checks RAW passthrough, at least 10 dB of echo reduction against the no-reference control and at most 6 dB of near-end loss.
 
-AEC3 comes from the `webrtc-audio-processing` 2.1 package, and only the canceller is built. Its default settings cut the near-end voice during double talk, so `src\Aec3.cpp` carries tuned values chosen on recorded speaker echo. They remove most echo within the first second of playback and leave the voice intact when headphones produce no echo.
+After installation, `.\tests\smoke\run-smoke.ps1 -Live` **plays speech twice and records the default communications microphone**. Run the offline check first to prepare the speech file. Recordings and measurements go to `build\smoke\live-…`.
 
-RNNoise suppresses noise at 48 kHz, followed by causal voice equalization and compression. The APO reports 41 ms of processing latency at 48 kHz, plus resampling delay at other rates. RAW bypasses all processing and reports zero latency.
+</details>
 
-## Smoke checks
+## Repair or uninstall
 
-- `tests\smoke\run-smoke.ps1` runs the offline DLL harness without installing the driver. It reports latency, average and worst callback time, echo reduction, near-end preservation, and double talk. It checks RAW passthrough, at least 10 dB improvement over the no-reference control and at most 6 dB near-end loss.
-- `tests\smoke\run-smoke.ps1 -Live` **plays speech twice and records the default communications microphone**. Run the offline check first to prepare the speech file. Recordings and measurements go to a new `build\smoke\live-…` folder. The Communications versus RAW level difference includes all processing and room noise. Use the offline control to isolate AEC.
+Run Setup again to repair the installation or change microphones. To remove Aec3Apo, use **Settings → Apps → Installed apps** or run `Aec3ApoSetup.exe /uninstall`. Setup restores the device settings it changed and removes the certificate trust it added. If a microphone cannot be restored, reconnect it and retry.
+
+<details>
+<summary>Unattended installation and exit codes</summary>
+
+| Setup arguments | Action |
+| --- | --- |
+| `/quiet` | Let Windows manage effect selection. |
+| `/quiet /attach` | Attach to the default communications microphone. |
+| `/quiet /endpoint "<id>"` | Attach to a specific microphone. |
+| `/quiet /uninstall` | Remove Aec3Apo. |
+
+Exit codes are `0` for success, `3010` for reboot required, `1602` for cancellation, `1603` for failure and `1604` when the driver installed but attachment or verification failed. See `%TEMP%\Aec3ApoSetup.log` for details.
+
+</details>
