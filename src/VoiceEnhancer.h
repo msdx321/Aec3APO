@@ -11,8 +11,15 @@
 class VoiceEnhancer
 {
 public:
+    struct Tone
+    {
+        int warmth, lowMids, presence, air; // tenths of a dB
+        bool operator==(const Tone &) const = default;
+    };
+
     void Initialize(int sampleRateHz, bool enabled) noexcept;
-    void Process(float *samples, size_t sampleCount, bool enabled, int gainHalfDb, int thresholdDb) noexcept;
+    void Process(float *samples, size_t sampleCount, bool enabled, int gainHalfDb, int thresholdDb,
+                 Tone tone, int deEssThresholdDb) noexcept;
 
 private:
     struct Biquad
@@ -32,12 +39,24 @@ private:
         float m_z2 = 0.0f;
     };
 
+    struct Equalizer
+    {
+        void Configure(float sampleRate, Tone tone) noexcept;
+        float Process(float sample) noexcept;
+        void FlushDenormals() noexcept;
+
+        Biquad body, lowMids, presence, air;
+        Tone gains{};
+    };
+
     void ResetState() noexcept;
-    float ProcessDeEsser(float sample) noexcept;
+    float ProcessDeEsser(float sample, float threshold) noexcept;
 
     Biquad m_highPass;
-    Biquad m_bodyEqualizer;
-    Biquad m_presenceEqualizer;
+    Equalizer m_eq;
+    float m_sampleRate = 0.0f;
+    float m_deEssThreshold = 0.0f;
+    int m_deEssThresholdDb = 0;
     float m_deEsserLowPassState = 0.0f;
     float m_deEsserEnvelope = 0.0f;
     float m_deEsserLowPassCoefficient = 0.0f;

@@ -512,7 +512,9 @@ void CAecApoMFX::ProcessCaptureFrame(const float *frameData, UINT64 captureFrame
     const float speech = ProcessRnnoiseFrame(m_captureFrameScratch);
     const float reduction = MixNoise(settings, speech);
     m_voiceEnhancer.Process(m_captureFrameScratch.data(), m_frameSize, settings.voiceEnhancer != 0,
-                            settings.gainHalfDb, settings.thresholdDb);
+                            settings.gainHalfDb, settings.thresholdDb,
+                            {settings.warmth, settings.lowMids, settings.presence, settings.air},
+                            settings.deEssThresholdDb);
     if (auto *stats = m_stats.Active())
     {
         stats->applied.Store(settings);

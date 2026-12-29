@@ -5,7 +5,7 @@
 #include <winrt/Microsoft.UI.Interop.h>
 #include <winrt/Windows.ApplicationModel.DataTransfer.h>
 #include <algorithm>
-#include <array>
+#include <span>
 #include <chrono>
 #include <cmath>
 #include <format>
@@ -18,40 +18,66 @@ namespace winrt::Aec3ApoSettings::implementation
 
     namespace
     {
-        // Use the same fields for applying and recognizing a preset. Timing is in 10 ms frames.
-        constexpr AecSettings::Setting kPresetFields[] = {
-            AecSettings::kAdaptive, AecSettings::kNoiseMix, AecSettings::kSpeechThreshold, AecSettings::kSpeechProtection,
-            AecSettings::kPauseReduction, AecSettings::kHold, AecSettings::kFade
-        };
-        using NoiseLevels = std::array<int8_t, std::size(kPresetFields)>;
-        constexpr NoiseLevels NoiseLevelsOf(const AecSettings::Values &values)
-        {
-            NoiseLevels levels{};
-            for (size_t i = 0; i < levels.size(); ++i)
-                levels[i] = values.*kPresetFields[i].field;
-            return levels;
-        }
-
-        struct NoisePreset
+        struct Preset
         {
             PCWSTR name;
-            NoiseLevels levels;
-        };
-        constexpr NoisePreset kPresets[] = {
-            {L"Default", NoiseLevelsOf(AecSettings::Values{})},
-            {L"Natural voice",      {1,  85, 35, 40,  6, 30, 25}},
-            {L"Gaming chat",        {1, 100, 50, 25, 18, 20, 15}},
-            {L"Strong suppression", {1, 100, 65, 10, 30, 15, 10}},
+            AecSettings::Values values;
+            PCWSTR hint = nullptr;
         };
 
-        int SelectedPreset(const AecSettings::Values &values)
+        // Apply and recognize only the fields owned by this group. In particular,
+        // voice presets leave the user's output gain and noise settings alone.
+        struct PresetGroup
         {
-            if (!values.noiseSuppression) return -1;
-            const auto levels = NoiseLevelsOf(values);
-            for (size_t i = 0; i < std::size(kPresets); ++i)
-                if (levels == kPresets[i].levels) return static_cast<int>(i);
-            return -1;
-        }
+            std::span<const AecSettings::Setting> fields;
+            std::span<const Preset> presets;
+
+            int Find(const AecSettings::Values &values) const
+            {
+                for (size_t i = 0; i < presets.size(); ++i)
+                {
+                    if (std::ranges::all_of(fields, [&](const auto &s) {
+                        return values.*s.field == presets[i].values.*s.field;
+                    })) return static_cast<int>(i);
+                }
+                return -1;
+            }
+
+            void Apply(int index, AecSettings::Values &values) const
+            {
+                for (const auto &s : fields) values.*s.field = presets[index].values.*s.field;
+            }
+        };
+
+        constexpr AecSettings::Setting kNoiseFields[] = {
+            AecSettings::kNoiseSuppression, AecSettings::kAdaptive, AecSettings::kNoiseMix,
+            AecSettings::kSpeechThreshold, AecSettings::kSpeechProtection,
+            AecSettings::kPauseReduction, AecSettings::kHold, AecSettings::kFade
+        };
+        constexpr Preset kNoisePresets[] = {
+            {L"Default", {}},
+            {L"Natural voice", {.noiseMix = 85, .adaptive = 1, .speechThreshold = 35, .speechProtection = 40,
+                                .pauseReductionDb = 6, .holdFrames = 30, .fadeFrames = 25}},
+            {L"Gaming chat", {.adaptive = 1, .pauseReductionDb = 18}},
+            {L"Strong suppression", {.adaptive = 1, .speechThreshold = 65, .speechProtection = 10,
+                                     .pauseReductionDb = 30, .holdFrames = 15, .fadeFrames = 10}},
+        };
+        constexpr PresetGroup kNoise{kNoiseFields, kNoisePresets};
+
+        constexpr AecSettings::Setting kVoiceFields[] = {
+            AecSettings::kVoiceEnhancer, AecSettings::kWarmth, AecSettings::kLowMids,
+            AecSettings::kPresence, AecSettings::kAir, AecSettings::kDeEssThreshold, AecSettings::kThreshold
+        };
+        constexpr Preset kVoicePresets[] = {
+            {L"Default", {}, L"Original tone and compression."},
+            {L"Intimate", {.thresholdDb = -20, .warmth = 26, .lowMids = -15, .presence = 3, .air = 10,
+                           .deEssThresholdDb = -29}, L"Warm, close and soft on consonants."},
+            {L"Velvet", {.thresholdDb = -21, .warmth = 35, .lowMids = -20, .presence = -5, .air = 0,
+                         .deEssThresholdDb = -31}, L"Full low notes with a darker top end."},
+            {L"Broadcast", {.thresholdDb = -20, .warmth = 10, .lowMids = -20, .presence = 20, .air = 15,
+                            .deEssThresholdDb = -26}, L"Clearer words in a busy mix."},
+        };
+        constexpr PresetGroup kVoice{kVoiceFields, kVoicePresets};
     }
 
     MainWindow::MainWindow()
@@ -106,20 +132,22 @@ namespace winrt::Aec3ApoSettings::implementation
 
     void MainWindow::BindEffects()
     {
-        for (const auto &preset : kPresets)
-            NoisePresetBox().Items().Append(box_value(hstring{preset.name}));
-        NoisePresetBox().SelectionChanged([this](auto const &, auto const &)
+        auto bindPresets = [this](ComboBox const &box, PresetGroup group)
         {
-            if (m_updating || m_closed) return;
-            const int index = NoisePresetBox().SelectedIndex();
-            if (index < 0 || index == SelectedPreset(m_edits)) return;
-            const auto &levels = kPresets[index].levels;
-            m_edits.noiseSuppression = 1;
-            for (size_t i = 0; i < levels.size(); ++i)
-                m_edits.*kPresetFields[i].field = levels[i];
-            SaveChanges();
-            ShowValues();
-        });
+            for (const auto &preset : group.presets)
+                box.Items().Append(box_value(hstring{preset.name}));
+            box.SelectionChanged([this, group](Windows::Foundation::IInspectable const &sender, auto const &)
+            {
+                if (m_updating || m_closed) return;
+                const int index = sender.as<ComboBox>().SelectedIndex();
+                if (index < 0 || index == group.Find(m_edits)) return;
+                group.Apply(index, m_edits);
+                SaveChanges();
+                ShowValues();
+            });
+        };
+        bindPresets(NoisePresetBox(), kNoise);
+        bindPresets(VoicePresetBox(), kVoice);
 
         auto bindSwitch = [this](ToggleSwitch const &control, AecSettings::Setting setting)
         {
@@ -129,6 +157,7 @@ namespace winrt::Aec3ApoSettings::implementation
                 m_edits.*setting.field = sender.as<ToggleSwitch>().IsOn();
                 SaveChanges();
                 UpdateNoiseControls();
+                UpdateVoiceControls();
             });
         };
         bindSwitch(EchoSwitch(), AecSettings::kEchoCancellation);
@@ -148,14 +177,15 @@ namespace winrt::Aec3ApoSettings::implementation
             {
                 readout.Text(std::vformat(format, std::make_wformat_args(value)));
             };
-            const bool affectsPreset = std::ranges::find(kPresetFields, setting.field, &AecSettings::Setting::field)
-                                       != std::end(kPresetFields);
-            slider.ValueChanged([this, update, setting, scale, affectsPreset](auto const &, auto const &args)
+            slider.ValueChanged([this, update, setting, scale](auto const &, auto const &args)
             {
                 update(args.NewValue());
                 if (m_updating || m_closed) return;
                 m_edits.*setting.field = static_cast<int8_t>(std::lround(args.NewValue() / scale));
-                if (affectsPreset) UpdateNoiseControls();
+                if (std::ranges::find(kNoise.fields, setting.field, &AecSettings::Setting::field) != kNoise.fields.end())
+                    UpdateNoiseControls();
+                if (std::ranges::find(kVoice.fields, setting.field, &AecSettings::Setting::field) != kVoice.fields.end())
+                    UpdateVoiceControls();
                 if (!m_saveTimer.IsEnabled()) m_saveTimer.Start();
             });
             update(slider.Value());
@@ -167,13 +197,18 @@ namespace winrt::Aec3ApoSettings::implementation
         bindSlider(PauseReduction(), PauseReductionValue(), AecSettings::kPauseReduction, 1, L"{:.0f} dB");
         bindSlider(HoldTime(), HoldTimeValue(), AecSettings::kHold, 10, L"{:.0f} ms");
         bindSlider(FadeTime(), FadeTimeValue(), AecSettings::kFade, 10, L"{:.0f} ms");
+        bindSlider(Warmth(), WarmthValue(), AecSettings::kWarmth, 0.1, L"{:+.1f} dB");
+        bindSlider(LowMids(), LowMidsValue(), AecSettings::kLowMids, 0.1, L"{:+.1f} dB");
+        bindSlider(Presence(), PresenceValue(), AecSettings::kPresence, 0.1, L"{:+.1f} dB");
+        bindSlider(Air(), AirValue(), AecSettings::kAir, 0.1, L"{:+.1f} dB");
+        bindSlider(DeEss(), DeEssValue(), AecSettings::kDeEssThreshold, 1, L"{:.0f} dBFS");
         bindSlider(Gain(), GainValue(), AecSettings::kGain, 0.5, L"{:+.1f} dB");
         bindSlider(Threshold(), ThresholdValue(), AecSettings::kThreshold, 1, L"{:.0f} dBFS");
     }
 
     void MainWindow::UpdateNoiseControls()
     {
-        const int selected = SelectedPreset(m_edits);
+        const int selected = kNoise.Find(m_edits);
         if (NoisePresetBox().SelectedIndex() != selected) NoisePresetBox().SelectedIndex(selected);
         const int mix = m_edits.NoisePercent();
         AdaptiveSwitch().IsEnabled(mix > 0);
@@ -185,6 +220,14 @@ namespace winrt::Aec3ApoSettings::implementation
         else
             AdaptiveHint().Text(std::format(L"RNNoise mix: {}% during speech, {}% during pauses.",
                 m_edits.SpeechMix(), mix));
+    }
+
+    void MainWindow::UpdateVoiceControls()
+    {
+        const int selected = kVoice.Find(m_edits);
+        if (VoicePresetBox().SelectedIndex() != selected) VoicePresetBox().SelectedIndex(selected);
+        VoiceHint().Text(!m_edits.voiceEnhancer ? L"Choose a preset to enable Voice Enhancer." :
+                         selected < 0 ? L"Custom tone and compression." : kVoice.presets[selected].hint);
     }
 
     void MainWindow::OnClosed()
@@ -221,6 +264,12 @@ namespace winrt::Aec3ApoSettings::implementation
         HoldTime().Value(m_edits.holdFrames * 10);
         FadeTime().Value(m_edits.fadeFrames * 10);
         UpdateNoiseControls();
+        Warmth().Value(m_edits.warmth / 10.0);
+        LowMids().Value(m_edits.lowMids / 10.0);
+        Presence().Value(m_edits.presence / 10.0);
+        Air().Value(m_edits.air / 10.0);
+        DeEss().Value(m_edits.deEssThresholdDb);
+        UpdateVoiceControls();
         Gain().Value(m_edits.gainHalfDb * 0.5);
         Threshold().Value(m_edits.thresholdDb);
         Diagnostics().IsChecked(m_edits.diagnostics != 0);

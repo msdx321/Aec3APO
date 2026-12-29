@@ -38,6 +38,14 @@ namespace AecSettings
         int8_t fadeFrames = 15;
         int8_t reserved[2]{};
 
+        // EQ gains are in tenths of a dB to preserve the original voicing.
+        int8_t warmth = 18;
+        int8_t lowMids = 0;
+        int8_t presence = 8;
+        int8_t air = 0;
+        int8_t deEssThresholdDb = -24;
+        int8_t voiceReserved[3]{};
+
         int EchoPercent() const { return echoCancellation ? echoMix : 0; }
         int NoisePercent() const { return noiseSuppression ? noiseMix : 0; }
         int SpeechMix() const { return (NoisePercent() * (100 - speechProtection) + 50) / 100; }
@@ -47,11 +55,13 @@ namespace AecSettings
     // lock-free, including when the capture thread publishes diagnostics.
     class AtomicValues
     {
-        struct Words { uint64_t effects, noise; };
-        static_assert(sizeof(Values) == sizeof(Words) && offsetof(Values, adaptive) == sizeof(uint64_t));
+        struct Words { uint64_t effects, noise, voice; };
+        static_assert(sizeof(Values) == sizeof(Words) && offsetof(Values, adaptive) == offsetof(Words, noise)
+                      && offsetof(Values, warmth) == offsetof(Words, voice));
         static_assert(std::atomic<uint64_t>::is_always_lock_free);
         std::atomic<uint64_t> m_effects;
         std::atomic<uint64_t> m_noise;
+        std::atomic<uint64_t> m_voice;
 
     public:
         AtomicValues() { Store(Values{}); }
@@ -59,7 +69,8 @@ namespace AecSettings
         Values Load() const
         {
             return std::bit_cast<Values>(Words{m_effects.load(std::memory_order_relaxed),
-                                               m_noise.load(std::memory_order_relaxed)});
+                                               m_noise.load(std::memory_order_relaxed),
+                                               m_voice.load(std::memory_order_relaxed)});
         }
 
         void Store(const Values &values)
@@ -67,6 +78,7 @@ namespace AecSettings
             const auto words = std::bit_cast<Words>(values);
             m_effects.store(words.effects, std::memory_order_relaxed);
             m_noise.store(words.noise, std::memory_order_relaxed);
+            m_voice.store(words.voice, std::memory_order_relaxed);
         }
     };
 
@@ -93,11 +105,17 @@ namespace AecSettings
     inline constexpr Setting kPauseReduction{{kFormat, 14}, &Values::pauseReductionDb, 0, 48};
     inline constexpr Setting kHold{{kFormat, 15}, &Values::holdFrames, 0, 100};
     inline constexpr Setting kFade{{kFormat, 16}, &Values::fadeFrames, 1, 100};
+    inline constexpr Setting kWarmth{{kFormat, 17}, &Values::warmth, -60, 60};
+    inline constexpr Setting kLowMids{{kFormat, 18}, &Values::lowMids, -60, 60};
+    inline constexpr Setting kPresence{{kFormat, 19}, &Values::presence, -60, 60};
+    inline constexpr Setting kAir{{kFormat, 20}, &Values::air, -60, 60};
+    inline constexpr Setting kDeEssThreshold{{kFormat, 21}, &Values::deEssThresholdDb, -42, -6};
     inline constexpr int kMaxPauseFrames = kHold.maximum + kFade.maximum;
     inline constexpr Setting kSettings[] = {kVoiceEnhancer, kEchoCancellation, kNoiseSuppression,
                                             kEchoMix, kNoiseMix, kGain, kThreshold, kDiagnostics,
                                             kAdaptive, kSpeechThreshold, kSpeechProtection,
-                                            kPauseReduction, kHold, kFade};
+                                            kPauseReduction, kHold, kFade, kWarmth, kLowMids,
+                                            kPresence, kAir, kDeEssThreshold};
 
     inline HRESULT Open(IMMDevice *device, IAudioSystemEffectsPropertyStore **effects)
     {
@@ -132,7 +150,7 @@ namespace AecSettings
         return hr;
     }
 
-    using InvalidOverrides = std::bitset<kFade.key.pid + 1>;
+    using InvalidOverrides = std::bitset<kDeEssThreshold.key.pid + 1>;
 
     inline HRESULT Load(IAudioSystemEffectsPropertyStore *effects, Values &defaults, Values &values,
                         InvalidOverrides *invalid = nullptr)
@@ -146,7 +164,7 @@ namespace AecSettings
         CComPtr<IPropertyStore> user;
         HRESULT hr = effects->OpenUserPropertyStore(STGM_READ, &user);
         if (FAILED(hr)) return hr;
-        std::optional<LONG> stored[kFade.key.pid + 1]{};
+        std::optional<LONG> stored[InvalidOverrides{}.size()]{};
         InvalidOverrides bad;
         for (const auto &setting : kSettings)
         {

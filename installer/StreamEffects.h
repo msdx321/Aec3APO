@@ -92,6 +92,13 @@ namespace StreamEffects
             report.text += std::format(L"AEC3: {}    RNNoise: {}    Voice: {}\n",
                 mix(applied.echoCancellation != 0, applied.echoMix),
                 mix(applied.noiseSuppression != 0, applied.noiseMix), voice);
+            if (applied.voiceEnhancer)
+            {
+                report.text += std::format(L"Tone (dB): warmth {:+.1f}, low mids {:+.1f}, presence {:+.1f}, air {}    De-ess: {}\n",
+                    applied.warmth / 10.0, applied.lowMids / 10.0, applied.presence / 10.0,
+                    stats->captureRate >= 32000 ? std::format(L"{:+.1f}", applied.air / 10.0) : L"N/A",
+                    stats->captureRate >= 16000 ? std::format(L"{} dBFS", applied.deEssThresholdDb) : L"N/A");
+            }
             const auto noise = stats->noise.load();
             report.text += std::format(L"Speech probability: {}%    Adaptive: {}    Current mix: {}%    Reduction: {} dB\n",
                 noise.speechPercent, noise.adaptive ? L"On" : L"Off", noise.mixPercent, noise.reductionDb);

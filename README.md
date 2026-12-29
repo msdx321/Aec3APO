@@ -2,7 +2,7 @@
 
 I built Aec3Apo so I could play games and chat over speakers without wearing earphones or sending game audio back to everyone in the call.
 
-Aec3Apo runs in the Windows 11 microphone pipeline as an Audio Processing Object (APO). WebRTC AEC3 cancels speaker echo, RNNoise reduces background noise, and Voice Enhancer adjusts voice level and compression. You can tune each microphone separately in Windows Settings.
+Aec3Apo runs in the Windows 11 microphone pipeline as an Audio Processing Object (APO). WebRTC AEC3 cancels speaker echo, RNNoise reduces background noise, and Voice Enhancer adjusts tone, sibilance and dynamics. You can tune each microphone separately in Windows Settings.
 
 **Releases contain source code only.** Build and sign the installer on your own PC. The release workflow never needs your signing certificate or private key.
 
@@ -65,6 +65,19 @@ Changes take effect immediately and are saved for the selected microphone. All t
 Turning off echo cancellation or noise suppression preserves its mix setting. Both processors keep running to maintain timing when you switch them back on. **Restore defaults** resets all controls for this microphone and turns diagnostics off.
 
 Aec3Apo processes Default, Communications and Speech streams. Processed output is mono, with 41 ms of reported latency at 48 kHz. RAW capture preserves the original channels and samples with no added processing latency.
+
+### Voice Enhancer
+
+Choose a **Voice preset** to enable Voice Enhancer. Try **Intimate** for a close, warm voice, **Velvet** for a darker sound or **Broadcast** for clearer consonants. **Default** restores the original tone and compression. Switching presets keeps your output gain, echo cancellation and noise suppression settings. None of the presets change pitch.
+
+| Preset | Warmth (170 Hz) | Low mids (350 Hz) | Presence (2.4 kHz) | Air (9 kHz) | De-ess threshold | Compressor threshold |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default | +1.8 dB | 0 dB | +0.8 dB | 0 dB | −24 dBFS | −18 dBFS |
+| Intimate | +2.6 dB | −1.5 dB | +0.3 dB | +1.0 dB | −29 dBFS | −20 dBFS |
+| Velvet | +3.5 dB | −2.0 dB | −0.5 dB | 0 dB | −31 dBFS | −21 dBFS |
+| Broadcast | +1.0 dB | −2.0 dB | +2.0 dB | +1.5 dB | −26 dBFS | −20 dBFS |
+
+Open **Tone and de-essing** to fine-tune a preset. If your voice sounds boomy up close, reduce **Warmth**. For sharp S sounds, lower **De-ess threshold**. The de-esser reduces high frequencies by up to 3 dB. It runs at 16 kHz and above. **Air** applies to 32 and 48 kHz streams.
 
 ### Adaptive suppression
 

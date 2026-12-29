@@ -165,13 +165,22 @@
                                       Data="M0,8 h2 v6 h-2 Z M4,4 h2 v14 h-2 Z M8,0 h2 v22 h-2 Z M12,6 h2 v10 h-2 Z M16,3 h2 v16 h-2 Z M20,8 h2 v6 h-2 Z" />
                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                 <TextBlock Text="Voice Enhancer" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Text="Balance quiet and loud speech with gain and compression." Style="{StaticResource Description}" />
+                                <TextBlock x:Name="VoiceHint" Style="{StaticResource Description}" />
                             </StackPanel>
                             <ToggleSwitch x:Name="VoiceSwitch" Grid.Column="2" MinWidth="0"
                                           VerticalAlignment="Center" AutomationProperties.Name="Voice Enhancer" />
                         </Grid>
                         <Border BorderThickness="0,1,0,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
                             <StackPanel Margin="18,4">
+                                <Grid ColumnDefinitions="2*,3*,86" ColumnSpacing="12" Margin="0,6,0,4">
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="Voice preset" />
+                                        <TextBlock Text="Keeps your output gain." Style="{StaticResource Description}" />
+                                    </StackPanel>
+                                    <ComboBox x:Name="VoicePresetBox" Grid.Column="1" Grid.ColumnSpan="2"
+                                              HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                                              PlaceholderText="Custom" AutomationProperties.Name="Voice preset" />
+                                </Grid>
                                 <Grid ColumnDefinitions="2*,3*,86" ColumnSpacing="12">
                                     <TextBlock Text="Output gain" VerticalAlignment="Center" TextWrapping="Wrap" />
                                     <Slider x:Name="Gain" Grid.Column="1" IsEnabled="{Binding IsOn, ElementName=VoiceSwitch}"
@@ -186,6 +195,57 @@
                                             IsThumbToolTipEnabled="False" />
                                     <TextBlock x:Name="ThresholdValue" Grid.Column="2" Style="{StaticResource Readout}" />
                                 </Grid>
+                                <Expander Header="Tone and de-essing" Margin="0,6,0,10"
+                                          HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                          IsEnabled="{Binding IsOn, ElementName=VoiceSwitch}">
+                                    <StackPanel>
+                                        <Grid ColumnDefinitions="2*,3*,86" ColumnSpacing="12" MinHeight="52">
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="Warmth" TextWrapping="Wrap" />
+                                                <TextBlock Text="170 Hz · Body and fullness" Style="{StaticResource Description}" />
+                                            </StackPanel>
+                                            <Slider x:Name="Warmth" Grid.Column="1" VerticalAlignment="Center"
+                                                    AutomationProperties.Name="Warmth" IsThumbToolTipEnabled="False" />
+                                            <TextBlock x:Name="WarmthValue" Grid.Column="2" Style="{StaticResource Readout}" />
+                                        </Grid>
+                                        <Grid ColumnDefinitions="2*,3*,86" ColumnSpacing="12" MinHeight="52">
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="Low mids" TextWrapping="Wrap" />
+                                                <TextBlock Text="350 Hz · Cut to reduce muddiness" Style="{StaticResource Description}" />
+                                            </StackPanel>
+                                            <Slider x:Name="LowMids" Grid.Column="1" VerticalAlignment="Center"
+                                                    AutomationProperties.Name="Low mids" IsThumbToolTipEnabled="False" />
+                                            <TextBlock x:Name="LowMidsValue" Grid.Column="2" Style="{StaticResource Readout}" />
+                                        </Grid>
+                                        <Grid ColumnDefinitions="2*,3*,86" ColumnSpacing="12" MinHeight="52">
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="Presence" TextWrapping="Wrap" />
+                                                <TextBlock Text="2.4 kHz · Definition of words" Style="{StaticResource Description}" />
+                                            </StackPanel>
+                                            <Slider x:Name="Presence" Grid.Column="1" VerticalAlignment="Center"
+                                                    AutomationProperties.Name="Presence" IsThumbToolTipEnabled="False" />
+                                            <TextBlock x:Name="PresenceValue" Grid.Column="2" Style="{StaticResource Readout}" />
+                                        </Grid>
+                                        <Grid ColumnDefinitions="2*,3*,86" ColumnSpacing="12" MinHeight="52">
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="Air" TextWrapping="Wrap" />
+                                                <TextBlock Text="9 kHz · Detail at 32 or 48 kHz" Style="{StaticResource Description}" />
+                                            </StackPanel>
+                                            <Slider x:Name="Air" Grid.Column="1" VerticalAlignment="Center"
+                                                    AutomationProperties.Name="Air" IsThumbToolTipEnabled="False" />
+                                            <TextBlock x:Name="AirValue" Grid.Column="2" Style="{StaticResource Readout}" />
+                                        </Grid>
+                                        <Grid ColumnDefinitions="2*,3*,86" ColumnSpacing="12" MinHeight="52">
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="De-ess threshold" TextWrapping="Wrap" />
+                                                <TextBlock Text="Lower to soften sharp S sounds." Style="{StaticResource Description}" />
+                                            </StackPanel>
+                                            <Slider x:Name="DeEss" Grid.Column="1" VerticalAlignment="Center"
+                                                    AutomationProperties.Name="De-ess threshold" IsThumbToolTipEnabled="False" />
+                                            <TextBlock x:Name="DeEssValue" Grid.Column="2" Style="{StaticResource Readout}" />
+                                        </Grid>
+                                    </StackPanel>
+                                </Expander>
                             </StackPanel>
                         </Border>
                     </StackPanel>

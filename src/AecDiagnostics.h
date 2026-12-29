@@ -34,7 +34,7 @@ inline void AecMappingName(PCWSTR endpoint, REFGUID mode, wchar_t (&name)[384])
 {
     wchar_t guid[40]{};
     StringFromGUID2(mode, guid, ARRAYSIZE(guid));
-    swprintf_s(name, L"Global\\Aec3Apo.v4.%s.%s", endpoint, guid);
+    swprintf_s(name, L"Global\\Aec3Apo.v5.%s.%s", endpoint, guid);
 }
 
 class AecCallbackTimer

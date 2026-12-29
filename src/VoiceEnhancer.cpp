@@ -16,14 +16,13 @@ namespace
     constexpr float kHighPassQ = 0.70710678f;
     constexpr float kBodyFrequencyHz = 170.0f;
     constexpr float kBodyQ = 0.75f;
-    constexpr float kBodyGainDb = 1.8f;
+    constexpr float kLowMidFrequencyHz = 350.0f;
     constexpr float kPresenceFrequencyHz = 2400.0f;
     constexpr float kPresenceQ = 0.9f;
-    constexpr float kPresenceGainDb = 0.8f;
+    constexpr float kAirFrequencyHz = 9000.0f;
     constexpr float kDeEsserFrequencyHz = 4500.0f;
     constexpr float kDeEsserMaximumSampleRateFraction = 0.35f;
     constexpr int kDeEsserMinimumSampleRateHz = 16000;
-    constexpr float kDeEsserThreshold = 0.06309573f; // -24 dBFS
     constexpr float kDeEsserAttackMs = 1.5f;
     constexpr float kDeEsserReleaseMs = 70.0f;
     constexpr float kDeEsserMinimumGain = 0.70794576f; // -3 dB
@@ -128,7 +127,33 @@ void VoiceEnhancer::Biquad::FlushDenormals() noexcept
     FlushSmallState(m_z2);
 }
 
-float VoiceEnhancer::ProcessDeEsser(float sample) noexcept
+void VoiceEnhancer::Equalizer::Configure(float sampleRate, Tone tone) noexcept
+{
+    gains = tone;
+    body.ConfigurePeaking(sampleRate, kBodyFrequencyHz, kBodyQ, tone.warmth / 10.0f);
+    presence.ConfigurePeaking(sampleRate, kPresenceFrequencyHz, kPresenceQ, tone.presence / 10.0f);
+    if (tone.lowMids) lowMids.ConfigurePeaking(sampleRate, kLowMidFrequencyHz, 1.0f, tone.lowMids / 10.0f);
+    if (tone.air) air.ConfigurePeaking(sampleRate, kAirFrequencyHz, 0.8f, tone.air / 10.0f);
+}
+
+float VoiceEnhancer::Equalizer::Process(float sample) noexcept
+{
+    sample = body.Process(sample);
+    if (gains.lowMids) sample = lowMids.Process(sample);
+    sample = presence.Process(sample);
+    if (gains.air) sample = air.Process(sample);
+    return sample;
+}
+
+void VoiceEnhancer::Equalizer::FlushDenormals() noexcept
+{
+    body.FlushDenormals();
+    lowMids.FlushDenormals();
+    presence.FlushDenormals();
+    air.FlushDenormals();
+}
+
+float VoiceEnhancer::ProcessDeEsser(float sample, float threshold) noexcept
 {
     if (m_deEsserHighBandScale == 0.0f)
     {
@@ -147,10 +172,10 @@ float VoiceEnhancer::ProcessDeEsser(float sample) noexcept
     m_deEsserEnvelope =
         (envelopeCoefficient * m_deEsserEnvelope) + ((1.0f - envelopeCoefficient) * detector);
 
-    const float deEsserGain = m_deEsserEnvelope > kDeEsserThreshold
+    const float deEsserGain = m_deEsserEnvelope > threshold
                                   ? (std::max)(
                                         kDeEsserMinimumGain,
-                                        std::sqrt(kDeEsserThreshold / m_deEsserEnvelope))
+                                        std::sqrt(threshold / m_deEsserEnvelope))
                                   : 1.0f;
     return sample + (highBand * (deEsserGain - 1.0f));
 }
@@ -161,8 +186,7 @@ void VoiceEnhancer::ResetState() noexcept
     m_deEsserEnvelope = 0.0f;
     m_compressorEnvelope = 0.0f;
     m_highPass.Reset();
-    m_bodyEqualizer.Reset();
-    m_presenceEqualizer.Reset();
+    m_eq = {};
 }
 
 void VoiceEnhancer::Initialize(int sampleRateHz, bool enabled) noexcept
@@ -172,9 +196,9 @@ void VoiceEnhancer::Initialize(int sampleRateHz, bool enabled) noexcept
     m_deEsserHighBandScale = 0.0f;
 
     const float sampleRate = static_cast<float>(sampleRateHz);
+    m_sampleRate = sampleRate;
+    m_deEssThresholdDb = 0;
     m_highPass.ConfigureHighPass(sampleRate, kHighPassFrequencyHz, kHighPassQ);
-    m_bodyEqualizer.ConfigurePeaking(sampleRate, kBodyFrequencyHz, kBodyQ, kBodyGainDb);
-    m_presenceEqualizer.ConfigurePeaking(sampleRate, kPresenceFrequencyHz, kPresenceQ, kPresenceGainDb);
     const float deEsserFrequency =
         (std::min)(kDeEsserFrequencyHz, sampleRate * kDeEsserMaximumSampleRateFraction);
     m_deEsserLowPassCoefficient = OnePoleLowPassCoefficient(deEsserFrequency, sampleRate);
@@ -190,14 +214,27 @@ void VoiceEnhancer::Initialize(int sampleRateHz, bool enabled) noexcept
     m_threshold = 0.0f;
 }
 
-void VoiceEnhancer::Process(float *samples, size_t sampleCount, bool enabled, int gainHalfDb, int thresholdDb) noexcept
+void VoiceEnhancer::Process(float *samples, size_t sampleCount, bool enabled, int gainHalfDb, int thresholdDb,
+                            Tone tone, int deEssThresholdDb) noexcept
 {
     if ((!enabled && !m_enabled) || samples == nullptr || sampleCount == 0)
     {
         return;
     }
 
-    // Ramp gain and threshold over the same frame as the bypass crossfade.
+    // Omit the air band on narrow-band streams instead of moving it into the speech range.
+    if (m_sampleRate <= 2.0f * kAirFrequencyHz) tone.air = 0;
+    // Crossfade two stable filters for one frame only when the tone changes.
+    const bool eqChanged = tone != m_eq.gains;
+    const bool crossfade = eqChanged && m_threshold != 0.0f && m_enabled && enabled;
+    Equalizer next;
+    if (eqChanged) (crossfade ? next : m_eq).Configure(m_sampleRate, tone);
+    // Round only once to preserve the original -24 dBFS threshold exactly.
+    const bool adjustDeEss = deEssThresholdDb != m_deEssThresholdDb;
+    const float deEssThreshold = adjustDeEss
+        ? static_cast<float>(std::pow(10.0, deEssThresholdDb / 20.0)) : m_deEssThreshold;
+
+    // Ramp gain and thresholds over the same frame as the bypass crossfade.
     const bool adjust = gainHalfDb != m_gainHalfDb || thresholdDb != m_thresholdDb || m_threshold == 0.0f;
     const float gain = adjust ? DecibelsToLinear(gainHalfDb * 0.5f) : m_makeupGain;
     const float threshold = adjust ? DecibelsToLinear(static_cast<float>(thresholdDb)) : m_threshold;
@@ -205,6 +242,7 @@ void VoiceEnhancer::Process(float *samples, size_t sampleCount, bool enabled, in
     {
         m_makeupGain = gain;
         m_threshold = threshold;
+        m_deEssThreshold = deEssThreshold;
     }
     const bool switching = enabled != m_enabled;
     const float step = 1.0f / static_cast<float>(sampleCount);
@@ -215,10 +253,12 @@ void VoiceEnhancer::Process(float *samples, size_t sampleCount, bool enabled, in
                            : 0.0f;
         FlushSmallState(sample);
         const float dry = sample;
+        const float progress = static_cast<float>(i + 1) * step;
         sample = m_highPass.Process(sample);
-        sample = m_bodyEqualizer.Process(sample);
-        sample = m_presenceEqualizer.Process(sample);
-        sample = ProcessDeEsser(sample);
+        const float filtered = m_eq.Process(sample);
+        sample = crossfade ? std::lerp(filtered, next.Process(sample), progress) : filtered;
+        sample = ProcessDeEsser(sample, adjustDeEss ? std::lerp(m_deEssThreshold, deEssThreshold, progress)
+                                                   : deEssThreshold);
 
         const float detector = std::fabs(sample);
         const float envelopeCoefficient = detector > m_compressorEnvelope
@@ -228,7 +268,6 @@ void VoiceEnhancer::Process(float *samples, size_t sampleCount, bool enabled, in
             (envelopeCoefficient * m_compressorEnvelope) + ((1.0f - envelopeCoefficient) * detector);
 
         // The square root gives a 2:1 slope above the threshold.
-        const float progress = static_cast<float>(i + 1) * step;
         const float limit = adjust ? std::lerp(m_threshold, threshold, progress) : threshold;
         const float makeup = adjust ? std::lerp(m_makeupGain, gain, progress) : gain;
         const float compressorGain = m_compressorEnvelope > limit
@@ -242,6 +281,9 @@ void VoiceEnhancer::Process(float *samples, size_t sampleCount, bool enabled, in
         FlushSmallState(samples[i]);
     }
 
+    if (crossfade) m_eq = next;
+    m_deEssThreshold = deEssThreshold;
+    m_deEssThresholdDb = deEssThresholdDb;
     m_gainHalfDb = gainHalfDb;
     m_thresholdDb = thresholdDb;
     m_makeupGain = gain;
@@ -254,8 +296,7 @@ void VoiceEnhancer::Process(float *samples, size_t sampleCount, bool enabled, in
     }
 
     m_highPass.FlushDenormals();
-    m_bodyEqualizer.FlushDenormals();
-    m_presenceEqualizer.FlushDenormals();
+    m_eq.FlushDenormals();
     FlushSmallState(m_deEsserLowPassState);
     FlushSmallState(m_deEsserEnvelope);
     FlushSmallState(m_compressorEnvelope);
