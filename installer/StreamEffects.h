@@ -81,7 +81,7 @@ namespace StreamEffects
         report.text = std::format(L"{}    Capture: {} Hz, {} frames\n", mode.name, stats->captureRate, captures);
         if (captures)
         {
-            const auto applied = stats->applied.load();
+            const auto applied = stats->applied.Load();
             const auto mix = [](bool enabled, int percent) -> std::wstring
             {
                 return enabled ? std::format(L"{}%", percent) : L"Off";
@@ -92,6 +92,9 @@ namespace StreamEffects
             report.text += std::format(L"AEC3: {}    RNNoise: {}    Voice: {}\n",
                 mix(applied.echoCancellation != 0, applied.echoMix),
                 mix(applied.noiseSuppression != 0, applied.noiseMix), voice);
+            const auto noise = stats->noise.load();
+            report.text += std::format(L"Speech probability: {}%    Adaptive: {}    Current mix: {}%    Reduction: {} dB\n",
+                noise.speechPercent, noise.adaptive ? L"On" : L"Off", noise.mixPercent, noise.reductionDb);
         }
         else report.text += L"Waiting for the first capture frame.\n";
 

@@ -7,6 +7,12 @@
 #include <new>
 #include "AecSettings.h"
 
+struct NoiseReading
+{
+    uint8_t speechPercent{}, mixPercent{}, reductionDb{}, adaptive{};
+};
+static_assert(std::atomic<NoiseReading>::is_always_lock_free);
+
 // One page per capture endpoint and mode. Never share audio data or take
 // configuration from the mapping. Unavailable diagnostics must not stop audio.
 struct AecCounters
@@ -18,7 +24,8 @@ struct AecCounters
     bool hasReference{};
     wchar_t renderId[256]{};
     std::atomic<bool> ready{};
-    std::atomic<AecSettings::Values> applied{};
+    AecSettings::AtomicValues applied;
+    std::atomic<NoiseReading> noise{};
 };
 static_assert(std::atomic<UINT64>::is_always_lock_free);
 static_assert(std::atomic<AecCounters *>::is_always_lock_free);
@@ -27,7 +34,7 @@ inline void AecMappingName(PCWSTR endpoint, REFGUID mode, wchar_t (&name)[384])
 {
     wchar_t guid[40]{};
     StringFromGUID2(mode, guid, ARRAYSIZE(guid));
-    swprintf_s(name, L"Global\\Aec3Apo.v3.%s.%s", endpoint, guid);
+    swprintf_s(name, L"Global\\Aec3Apo.v4.%s.%s", endpoint, guid);
 }
 
 class AecCallbackTimer

@@ -21,4 +21,5 @@ private:
     std::map<std::wstring, std::wstring> m_playbackNames;
     CComPtr<IAudioSystemEffectsPropertyStore> m_effects;
     AecSettings::Values m_values;
+    AecSettings::InvalidOverrides m_invalid;
 };

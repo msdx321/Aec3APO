@@ -501,7 +501,7 @@ void CAecApoMFX::ProcessCaptureFrame(const float *frameData, UINT64 captureFrame
         return;
     }
 
-    const auto settings = m_settings.load(std::memory_order_relaxed);
+    const auto settings = m_settings.Load();
     std::copy_n(frameData, m_frameSize, m_captureFrameScratch.data());
     // Keep both adaptive processors current even at zero mix. Re-enabling a frozen
     // processor would replay buffered audio and use a stale echo estimate.
@@ -509,13 +509,18 @@ void CAecApoMFX::ProcessCaptureFrame(const float *frameData, UINT64 captureFrame
     CancelEcho(captureFrameQpc);
     m_echoMix.Blend(m_captureFrameScratch, settings.EchoPercent());
     m_noiseMix.SaveInput(m_captureFrameScratch);
-    ProcessRnnoiseFrame(m_captureFrameScratch);
-    m_noiseMix.Blend(m_captureFrameScratch, settings.NoisePercent());
+    const float speech = ProcessRnnoiseFrame(m_captureFrameScratch);
+    const float reduction = MixNoise(settings, speech);
     m_voiceEnhancer.Process(m_captureFrameScratch.data(), m_frameSize, settings.voiceEnhancer != 0,
                             settings.gainHalfDb, settings.thresholdDb);
     if (auto *stats = m_stats.Active())
     {
-        stats->applied.store(settings, std::memory_order_relaxed);
+        stats->applied.Store(settings);
+        stats->noise.store({static_cast<uint8_t>(speech * 100.0f + 0.5f),
+                            static_cast<uint8_t>(m_noiseMix.previous),
+                            static_cast<uint8_t>(reduction + 0.5f),
+                            static_cast<uint8_t>(settings.adaptive && settings.NoisePercent())},
+                           std::memory_order_relaxed);
         ++stats->captureFrames;
     }
     m_outputFifo.Push(m_captureFrameScratch.data(), m_frameSize);
@@ -709,15 +714,6 @@ static void ScalePcm(std::vector<float> &samples, float gain)
     }
 }
 
-void CAecApoMFX::RunRnnoiseFrame()
-{
-    ScalePcm(m_rnnoiseInputScratch, kRnnoisePcmScale);
-    rnnoise_process_frame(m_rnnoiseState.get(),
-                          m_rnnoiseOutputScratch.data(),
-                          m_rnnoiseInputScratch.data());
-    ScalePcm(m_rnnoiseOutputScratch, kRnnoisePcmInvScale);
-}
-
 void CAecApoMFX::CopyRnnoiseOutputToCapture(std::vector<float> &captureFrameScratch)
 {
     const size_t frameSize = m_frameSize;
@@ -742,20 +738,55 @@ void CAecApoMFX::CopyRnnoiseOutputToCapture(std::vector<float> &captureFrameScra
     }
 }
 
-void CAecApoMFX::ProcessRnnoiseFrame(std::vector<float> &captureFrameScratch)
+float CAecApoMFX::ProcessRnnoiseFrame(std::vector<float> &captureFrameScratch)
 {
-    if (!m_rnnoiseState || m_rnnoiseFrameSize <= 0)
-    {
-        return;
-    }
+    if (!m_rnnoiseState || m_rnnoiseFrameSize <= 0 || !PrepareRnnoiseInput(captureFrameScratch))
+        return 0.0f;
 
-    if (!PrepareRnnoiseInput(captureFrameScratch))
-    {
-        return;
-    }
-
-    RunRnnoiseFrame();
+    ScalePcm(m_rnnoiseInputScratch, kRnnoisePcmScale);
+    const float speech = rnnoise_process_frame(m_rnnoiseState.get(), m_rnnoiseOutputScratch.data(),
+                                               m_rnnoiseInputScratch.data());
+    ScalePcm(m_rnnoiseOutputScratch, kRnnoisePcmInvScale);
     CopyRnnoiseOutputToCapture(captureFrameScratch);
+    return std::isfinite(speech) ? std::clamp(speech, 0.0f, 1.0f) : 0.0f;
+}
+
+float CAecApoMFX::MixNoise(const AecSettings::Values &settings, float speechProbability)
+{
+    int mix = settings.NoisePercent();
+    float reduction = 0.0f;
+    if (settings.adaptive && mix)
+    {
+        // A lower closing threshold keeps borderline speech from toggling every 10 ms.
+        const int threshold = settings.speechThreshold - (m_speechActive ? 5 : 0);
+        m_speechActive = speechProbability * 100.0f >= threshold;
+        const int hold = settings.holdFrames;
+        const int fade = settings.fadeFrames;
+        m_quietFrames = m_speechActive ? 0 : (std::min)(m_quietFrames + 1, AecSettings::kMaxPauseFrames);
+        const int elapsed = std::clamp(m_quietFrames - hold, 0, fade);
+        const float pause = static_cast<float>(elapsed) / static_cast<float>(fade);
+        const int speechMix = settings.SpeechMix();
+        mix = speechMix + ((mix - speechMix) * elapsed + fade / 2) / fade;
+        reduction = settings.pauseReductionDb * pause;
+    }
+    else
+    {
+        m_speechActive = false;
+        m_quietFrames = AecSettings::kMaxPauseFrames;
+    }
+
+    // Both paths are delay-aligned. Ramp the mix and the extra pause attenuation
+    // over the frame, including when a live edit disables adaptive suppression.
+    m_noiseMix.Blend(m_captureFrameScratch, mix);
+    if (reduction > 0.0f || m_pauseGain != 1.0f)
+    {
+        const float gain = std::pow(10.0f, -reduction / 20.0f);
+        const float step = (gain - m_pauseGain) / static_cast<float>(m_frameSize);
+        for (size_t i = 0; i < m_frameSize; ++i)
+            m_captureFrameScratch[i] *= m_pauseGain + step * static_cast<float>(i + 1);
+        m_pauseGain = gain;
+    }
+    return reduction;
 }
 
 //
@@ -1147,7 +1178,7 @@ STDMETHODIMP CAecApoMFX::LockForProcess(UINT32 u32NumInputConnections,
         {
             return E_OUTOFMEMORY;
         }
-        const auto settings = m_settings.load(std::memory_order_relaxed);
+        const auto settings = m_settings.Load();
         m_voiceEnhancer.Initialize(m_sampleRateHz, settings.voiceEnhancer != 0);
 
         // One frame of FIFO priming, AEC3, and RNNoise's overlap and delayed spectrum.
@@ -1161,6 +1192,9 @@ STDMETHODIMP CAecApoMFX::LockForProcess(UINT32 u32NumInputConnections,
         }
         m_echoMix.Initialize(echoDelay, m_frameSize, settings.EchoPercent());
         m_noiseMix.Initialize(noiseDelay, m_frameSize, settings.NoisePercent());
+        m_speechActive = false;
+        m_quietFrames = AecSettings::kMaxPauseFrames;
+        m_pauseGain = 1.0f;
         const UINT64 latencySamples = m_frameSize + echoDelay + noiseDelay;
         m_latency = static_cast<HNSTIME>((latencySamples * HNS_PER_SECOND + m_sampleRateHz / 2) / m_sampleRateHz);
     }
@@ -1171,7 +1205,7 @@ STDMETHODIMP CAecApoMFX::LockForProcess(UINT32 u32NumInputConnections,
     {
         CComCritSecLock<CComAutoCriticalSection> lock(m_effectsLock);
         m_processing = true;
-        if (m_settings.load(std::memory_order_relaxed).diagnostics)
+        if (m_settings.Load().diagnostics)
             m_stats.Enable(true, m_audioSignalProcessingMode, m_sampleRateHz, m_renderSampleRateHz, m_hasAuxiliaryInput);
     }
     return hr;
@@ -1289,7 +1323,7 @@ HRESULT CAecApoMFX::Initialize(UINT32 cbDataSize, BYTE *pbyData)
                 // Missing settings must not prevent capture on directly attached endpoints.
                 AecSettings::Values values;
                 AecSettings::Load(effects, m_defaults, values);
-                m_settings.store(values, std::memory_order_relaxed);
+                m_settings.Store(values);
             }
         }
         m_bIsInitialized = true;
@@ -1345,7 +1379,7 @@ STDMETHODIMP CAecApoMFX::GetEffectsList(_Outptr_result_buffer_maybenull_(*pcEffe
         CComCritSecLock<CComAutoCriticalSection> lock(m_effectsLock);
         HRESULT hr = StoreEffectsEvent(Event, m_effectsEvent);
         if (FAILED(hr)) return hr;
-        const auto effects = DescribeEffects(m_settings.load(std::memory_order_relaxed));
+        const auto effects = DescribeEffects(m_settings.Load());
         std::array<GUID, effects.size()> active;
         UINT count = 0;
         for (const auto &effect : effects)
@@ -1373,7 +1407,7 @@ STDMETHODIMP CAecApoMFX::GetControllableSystemEffectsList(_Outptr_result_buffer_
         CComCritSecLock<CComAutoCriticalSection> lock(m_effectsLock);
         HRESULT hr = StoreEffectsEvent(event, m_controllableEvent);
         if (FAILED(hr)) return hr;
-        const auto list = DescribeEffects(m_settings.load(std::memory_order_relaxed));
+        const auto list = DescribeEffects(m_settings.Load());
         return CopyEffects(list.data(), static_cast<UINT>(list.size()), effects, numEffects);
     }
 
@@ -1879,10 +1913,10 @@ CAecApoMFX::HandleNotification(_In_ APO_NOTIFICATION *apoNotification)
         if (FAILED(AecSettings::Read(change.propertyStore, setting, m_defaults, value))) return;
 
         CComCritSecLock<CComAutoCriticalSection> lock(m_effectsLock);
-        const auto previous = m_settings.load(std::memory_order_relaxed);
+        const auto previous = m_settings.Load();
         auto current = previous;
         current.*setting.field = value.*setting.field;
-        m_settings.store(current, std::memory_order_relaxed);
+        m_settings.Store(current);
         if (m_processing && previous.diagnostics != current.diagnostics)
             m_stats.Enable(current.diagnostics != 0, m_audioSignalProcessingMode, m_sampleRateHz,
                            m_renderSampleRateHz, m_hasAuxiliaryInput);

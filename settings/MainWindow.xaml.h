@@ -11,6 +11,7 @@ namespace winrt::Aec3ApoSettings::implementation
 
     private:
         void BindEffects();
+        void UpdateNoiseControls();
         void OnClosed();
         void ShowValues();
         void SaveChanges();

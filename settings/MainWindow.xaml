@@ -23,31 +23,38 @@
                 <Setter Property="HorizontalAlignment" Value="Right" />
                 <Setter Property="Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}" />
             </Style>
+            <Style x:Key="EffectIcon" TargetType="FontIcon">
+                <Setter Property="FontSize" Value="20" />
+                <Setter Property="Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+            </Style>
         </Grid.Resources>
         <ScrollViewer VerticalScrollBarVisibility="Auto">
-            <StackPanel Margin="24,20" Spacing="8" MaxWidth="840">
-                <Grid ColumnDefinitions="32,*" ColumnSpacing="14" Margin="2,0,0,12">
-                    <FontIcon Glyph="&#xE720;" FontSize="28" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+            <StackPanel Margin="24,20" Spacing="12" MaxWidth="840">
+                <Grid ColumnDefinitions="48,*" ColumnSpacing="14" Margin="0,0,0,6">
+                    <Border Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="12"
+                            Height="48" Width="48">
+                        <FontIcon Glyph="&#xE720;" FontSize="24" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                    </Border>
                     <StackPanel Grid.Column="1">
-                        <TextBlock Text="Microphone" Style="{ThemeResource TitleTextBlockStyle}" />
+                        <TextBlock Text="Microphone effects" Style="{ThemeResource SubtitleTextBlockStyle}" />
                         <TextBlock x:Name="DeviceName" Style="{StaticResource Description}" />
                     </StackPanel>
                 </Grid>
                 <Border Style="{StaticResource EffectCard}">
                     <StackPanel>
                         <Grid ColumnSpacing="16" Padding="18,12" ColumnDefinitions="24,*,Auto">
-                            <FontIcon Glyph="&#xE767;" FontSize="20" />
+                            <FontIcon Glyph="&#xE767;" Style="{StaticResource EffectIcon}" />
                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                 <TextBlock Text="Echo cancellation" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Text="WebRTC AEC3" Style="{StaticResource Description}" />
+                                <TextBlock Text="Keep speaker audio out of your microphone with WebRTC AEC3." Style="{StaticResource Description}" />
                             </StackPanel>
                             <ToggleSwitch x:Name="EchoSwitch" Grid.Column="2" MinWidth="0"
                                           VerticalAlignment="Center" AutomationProperties.Name="Echo cancellation" />
                         </Grid>
                         <Border BorderThickness="0,1,0,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
                             <StackPanel Margin="18,4">
-                                <Grid ColumnDefinitions="154,*,86" ColumnSpacing="12">
-                                    <TextBlock Text="Echo cancellation mix" VerticalAlignment="Center" />
+                                <Grid ColumnDefinitions="2*,3*,86" ColumnSpacing="12">
+                                    <TextBlock Text="Echo cancellation mix" VerticalAlignment="Center" TextWrapping="Wrap" />
                                     <Slider x:Name="EchoMix" Grid.Column="1" IsEnabled="{Binding IsOn, ElementName=EchoSwitch}"
                                             AutomationProperties.Name="Echo cancellation mix"
                                             IsThumbToolTipEnabled="False" />
@@ -61,22 +68,90 @@
                 <Border Style="{StaticResource EffectCard}">
                     <StackPanel>
                         <Grid ColumnSpacing="16" Padding="18,12" ColumnDefinitions="24,*,Auto">
-                            <FontIcon Glyph="&#xE995;" FontSize="20" />
+                            <FontIcon Glyph="&#xE9D9;" Style="{StaticResource EffectIcon}" />
                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                 <TextBlock Text="Noise suppression" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Text="RNNoise" Style="{StaticResource Description}" />
+                                <TextBlock Text="Filter background sounds with RNNoise." Style="{StaticResource Description}" />
                             </StackPanel>
                             <ToggleSwitch x:Name="NoiseSwitch" Grid.Column="2" MinWidth="0"
                                           VerticalAlignment="Center" AutomationProperties.Name="Noise suppression" />
                         </Grid>
                         <Border BorderThickness="0,1,0,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
                             <StackPanel Margin="18,4">
-                                <Grid ColumnDefinitions="154,*,86" ColumnSpacing="12">
-                                    <TextBlock Text="Noise suppression mix" VerticalAlignment="Center" />
+                                <Grid ColumnDefinitions="2*,3*,86" ColumnSpacing="12" Margin="0,6,0,4">
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="Preset" />
+                                        <TextBlock Text="Applies to noise suppression only." Style="{StaticResource Description}" />
+                                    </StackPanel>
+                                    <ComboBox x:Name="NoisePresetBox" Grid.Column="1" Grid.ColumnSpan="2"
+                                              HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                                              PlaceholderText="Custom" AutomationProperties.Name="Noise suppression preset" />
+                                </Grid>
+                                <Grid ColumnDefinitions="2*,3*,86" ColumnSpacing="12">
+                                    <TextBlock Text="RNNoise mix" VerticalAlignment="Center" TextWrapping="Wrap" />
                                     <Slider x:Name="NoiseMix" Grid.Column="1" IsEnabled="{Binding IsOn, ElementName=NoiseSwitch}"
                                             AutomationProperties.Name="Noise suppression mix"
                                             IsThumbToolTipEnabled="False" />
                                     <TextBlock x:Name="NoiseMixValue" Grid.Column="2" Style="{StaticResource Readout}" />
+                                </Grid>
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,4,0,10">
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="Adaptive suppression" Style="{ThemeResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock x:Name="AdaptiveHint" Style="{StaticResource Description}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="AdaptiveSwitch" Grid.Column="1" MinWidth="0"
+                                                  VerticalAlignment="Center" AutomationProperties.Name="Adaptive suppression" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                        <Border x:Name="AdaptiveControls" Visibility="Collapsed" BorderThickness="0,1,0,0"
+                                Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" CornerRadius="0,0,8,8">
+                            <StackPanel Margin="18,6,18,8">
+                                <Grid ColumnDefinitions="2*,3*,86" ColumnSpacing="12" MinHeight="52">
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="Speech threshold" TextWrapping="Wrap" />
+                                        <TextBlock Text="Lower to catch softer speech." Style="{StaticResource Description}" />
+                                    </StackPanel>
+                                    <Slider x:Name="SpeechThreshold" Grid.Column="1" VerticalAlignment="Center"
+                                            AutomationProperties.Name="Speech threshold" IsThumbToolTipEnabled="False" />
+                                    <TextBlock x:Name="SpeechThresholdValue" Grid.Column="2" Style="{StaticResource Readout}" />
+                                </Grid>
+                                <Grid ColumnDefinitions="2*,3*,86" ColumnSpacing="12" MinHeight="52">
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="Speech protection" TextWrapping="Wrap" />
+                                        <TextBlock Text="Ease suppression while talking." Style="{StaticResource Description}" />
+                                    </StackPanel>
+                                    <Slider x:Name="Protection" Grid.Column="1" VerticalAlignment="Center"
+                                            AutomationProperties.Name="Speech protection" IsThumbToolTipEnabled="False" />
+                                    <TextBlock x:Name="ProtectionValue" Grid.Column="2" Style="{StaticResource Readout}" />
+                                </Grid>
+                                <Grid ColumnDefinitions="2*,3*,86" ColumnSpacing="12" MinHeight="52">
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="Pause reduction" TextWrapping="Wrap" />
+                                        <TextBlock Text="Lower background sound in gaps." Style="{StaticResource Description}" />
+                                    </StackPanel>
+                                    <Slider x:Name="PauseReduction" Grid.Column="1" VerticalAlignment="Center"
+                                            AutomationProperties.Name="Pause reduction" IsThumbToolTipEnabled="False" />
+                                    <TextBlock x:Name="PauseReductionValue" Grid.Column="2" Style="{StaticResource Readout}" />
+                                </Grid>
+                                <Grid ColumnDefinitions="2*,3*,86" ColumnSpacing="12" MinHeight="52">
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="Hold time" TextWrapping="Wrap" />
+                                        <TextBlock Text="Wait before reducing noise." Style="{StaticResource Description}" />
+                                    </StackPanel>
+                                    <Slider x:Name="HoldTime" Grid.Column="1" VerticalAlignment="Center"
+                                            AutomationProperties.Name="Hold time" IsThumbToolTipEnabled="False" />
+                                    <TextBlock x:Name="HoldTimeValue" Grid.Column="2" Style="{StaticResource Readout}" />
+                                </Grid>
+                                <Grid ColumnDefinitions="2*,3*,86" ColumnSpacing="12" MinHeight="52">
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="Fade out" TextWrapping="Wrap" />
+                                        <TextBlock Text="Time to reach full reduction." Style="{StaticResource Description}" />
+                                    </StackPanel>
+                                    <Slider x:Name="FadeTime" Grid.Column="1" VerticalAlignment="Center"
+                                            AutomationProperties.Name="Fade out" IsThumbToolTipEnabled="False" />
+                                    <TextBlock x:Name="FadeTimeValue" Grid.Column="2" Style="{StaticResource Readout}" />
                                 </Grid>
                             </StackPanel>
                         </Border>
@@ -86,25 +161,26 @@
                 <Border Style="{StaticResource EffectCard}">
                     <StackPanel>
                         <Grid ColumnSpacing="16" Padding="18,12" ColumnDefinitions="24,*,Auto">
-                            <FontIcon Glyph="&#xE9D9;" FontSize="20" />
+                            <PathIcon Width="20" Height="20" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                      Data="M0,8 h2 v6 h-2 Z M4,4 h2 v14 h-2 Z M8,0 h2 v22 h-2 Z M12,6 h2 v10 h-2 Z M16,3 h2 v16 h-2 Z M20,8 h2 v6 h-2 Z" />
                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                 <TextBlock Text="Voice Enhancer" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-                                <TextBlock Text="Adjust voice level and compression" Style="{StaticResource Description}" />
+                                <TextBlock Text="Balance quiet and loud speech with gain and compression." Style="{StaticResource Description}" />
                             </StackPanel>
                             <ToggleSwitch x:Name="VoiceSwitch" Grid.Column="2" MinWidth="0"
                                           VerticalAlignment="Center" AutomationProperties.Name="Voice Enhancer" />
                         </Grid>
                         <Border BorderThickness="0,1,0,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
                             <StackPanel Margin="18,4">
-                                <Grid ColumnDefinitions="154,*,86" ColumnSpacing="12">
-                                    <TextBlock Text="Output gain" VerticalAlignment="Center" />
+                                <Grid ColumnDefinitions="2*,3*,86" ColumnSpacing="12">
+                                    <TextBlock Text="Output gain" VerticalAlignment="Center" TextWrapping="Wrap" />
                                     <Slider x:Name="Gain" Grid.Column="1" IsEnabled="{Binding IsOn, ElementName=VoiceSwitch}"
                                             AutomationProperties.Name="Output gain"
                                             IsThumbToolTipEnabled="False" />
                                     <TextBlock x:Name="GainValue" Grid.Column="2" Style="{StaticResource Readout}" />
                                 </Grid>
-                                <Grid ColumnDefinitions="154,*,86" ColumnSpacing="12">
-                                    <TextBlock Text="Compressor threshold" VerticalAlignment="Center" />
+                                <Grid ColumnDefinitions="2*,3*,86" ColumnSpacing="12">
+                                    <TextBlock Text="Compressor threshold" VerticalAlignment="Center" TextWrapping="Wrap" />
                                     <Slider x:Name="Threshold" Grid.Column="1" IsEnabled="{Binding IsOn, ElementName=VoiceSwitch}"
                                             AutomationProperties.Name="Compressor threshold"
                                             IsThumbToolTipEnabled="False" />

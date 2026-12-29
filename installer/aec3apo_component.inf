@@ -67,6 +67,12 @@ HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties\FX\0\%AEC_EFFECTPACK_APO_
 HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties\FX\0\%AEC_EFFECTPACK_APO_MFX_CONTEXT%\Default,%PKEY_MFX_NoiseMix%,%REG_DWORD%,100
 HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties\FX\0\%AEC_EFFECTPACK_APO_MFX_CONTEXT%\Default,%PKEY_MFX_GainHalfDb%,%REG_DWORD%,3
 HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties\FX\0\%AEC_EFFECTPACK_APO_MFX_CONTEXT%\Default,%PKEY_MFX_ThresholdDb%,%REG_DWORD%,0xffffffee
+HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties\FX\0\%AEC_EFFECTPACK_APO_MFX_CONTEXT%\Default,%PKEY_MFX_AdaptiveNoise%,%REG_DWORD%,0
+HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties\FX\0\%AEC_EFFECTPACK_APO_MFX_CONTEXT%\Default,%PKEY_MFX_SpeechThreshold%,%REG_DWORD%,50
+HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties\FX\0\%AEC_EFFECTPACK_APO_MFX_CONTEXT%\Default,%PKEY_MFX_SpeechProtection%,%REG_DWORD%,25
+HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties\FX\0\%AEC_EFFECTPACK_APO_MFX_CONTEXT%\Default,%PKEY_MFX_PauseReductionDb%,%REG_DWORD%,12
+HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties\FX\0\%AEC_EFFECTPACK_APO_MFX_CONTEXT%\Default,%PKEY_MFX_HoldFrames%,%REG_DWORD%,20
+HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties\FX\0\%AEC_EFFECTPACK_APO_MFX_CONTEXT%\Default,%PKEY_MFX_FadeFrames%,%REG_DWORD%,15
 HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties\FX\0\%AEC_EFFECTPACK_APO_MFX_CONTEXT%\Default,%PKEY_MFX_AEC_Default_Effect_Description%,%REG_SZ%,"Acoustic echo cancellation for capture devices"
 HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties\FX\0\%AEC_EFFECTPACK_APO_MFX_CONTEXT%\User
 HKR,EffectPackRegistration\%EFFECT_CLSID%\FxProperties,%PKEY_FX_ModeEffectClsid%,,%AEC_EFFECTPACK_FX_MODE_CLSID%
@@ -151,6 +157,12 @@ PKEY_MFX_EchoMix                                         = "{2ED8DC96-F805-4AFA-
 PKEY_MFX_NoiseMix                                        = "{2ED8DC96-F805-4AFA-B5CA-B4A9269DE482},7"
 PKEY_MFX_GainHalfDb                                      = "{2ED8DC96-F805-4AFA-B5CA-B4A9269DE482},8"
 PKEY_MFX_ThresholdDb                                     = "{2ED8DC96-F805-4AFA-B5CA-B4A9269DE482},9"
+PKEY_MFX_AdaptiveNoise                                   = "{2ED8DC96-F805-4AFA-B5CA-B4A9269DE482},11"
+PKEY_MFX_SpeechThreshold                                 = "{2ED8DC96-F805-4AFA-B5CA-B4A9269DE482},12"
+PKEY_MFX_SpeechProtection                                = "{2ED8DC96-F805-4AFA-B5CA-B4A9269DE482},13"
+PKEY_MFX_PauseReductionDb                                = "{2ED8DC96-F805-4AFA-B5CA-B4A9269DE482},14"
+PKEY_MFX_HoldFrames                                      = "{2ED8DC96-F805-4AFA-B5CA-B4A9269DE482},15"
+PKEY_MFX_FadeFrames                                      = "{2ED8DC96-F805-4AFA-B5CA-B4A9269DE482},16"
 AUDIO_SIGNALPROCESSINGMODE_DEFAULT                       = "{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}"
 AUDIO_SIGNALPROCESSINGMODE_COMMUNICATIONS                = "{98951333-B9CD-48B1-A0A3-FF40682D73F7}"
 AUDIO_SIGNALPROCESSINGMODE_SPEECH                        = "{FC1CFC9B-B9D6-4CFA-B5E0-4BB2166878B2}"

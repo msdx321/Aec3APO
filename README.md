@@ -58,7 +58,7 @@ Changes take effect immediately and are saved for the selected microphone. All t
 | Control | Default | What to adjust |
 | --- | ---: | --- |
 | Echo cancellation mix | 100% | Keep it high if callers hear your speakers. Lower it to blend some of the original signal back in. |
-| Noise suppression mix | 100% | Lower it if RNNoise makes your voice sound unnatural. |
+| RNNoise mix | 100% | Lower it if RNNoise makes your voice sound unnatural. |
 | Output gain | +1.5 dB | Raise or lower the voice level before the limiter. |
 | Compressor threshold | −18 dBFS | Lower it to compress more of your voice at a 2:1 ratio. |
 
@@ -66,10 +66,33 @@ Turning off echo cancellation or noise suppression preserves its mix setting. Bo
 
 Aec3Apo processes Default, Communications and Speech streams. Processed output is mono, with 41 ms of reported latency at 48 kHz. RAW capture preserves the original channels and samples with no added processing latency.
 
+### Adaptive suppression
+
+Choose a **Preset** under **Noise suppression** to enable RNNoise for this microphone. **Default** restores 100% RNNoise mix with adaptive suppression off. The three presets below enable adaptive suppression. Echo cancellation and Voice Enhancer keep their current settings. The selector shows **Custom** when the current settings differ from every preset.
+
+| Preset | RNNoise mix | Speech threshold | Speech protection | Pause reduction | Hold | Fade out |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Natural voice | 85% | 35% | 40% | 6 dB | 300 ms | 250 ms |
+| Gaming chat | 100% | 50% | 25% | 18 dB | 200 ms | 150 ms |
+| Strong suppression | 100% | 65% | 10% | 30 dB | 150 ms | 100 ms |
+
+You can also turn on **Adaptive suppression** manually. It uses RNNoise's speech probability to adjust the mix every 10 ms. This option starts off. With the defaults below, the mix drops from 100% to 75% during speech. After 200 ms without speech it returns to 100% over 150 ms, while background sound fades by an extra 12 dB.
+
+| Control | Default | When to change it |
+| --- | ---: | --- |
+| Speech threshold | 50% | Lower it if soft words are missed. Raise it if background sounds trigger speech detection. |
+| Speech protection | 25% | Increase it to blend in more of the original voice. The reduction is relative to the RNNoise mix. |
+| Pause reduction | 12 dB | Increase it for quieter pauses. Set it to 0 dB to vary only the mix. |
+| Hold time | 200 ms | Increase it to keep word endings and short pauses intact. |
+| Fade out | 150 ms | Lengthen the transition if the room noise drops too abruptly. |
+
+Turning noise suppression off or setting the mix to 0% bypasses both adaptive adjustments. Your settings are preserved.
+
 ## Check that it works
 
 While an app is using the microphone, turn on **Stream diagnostics** in **More settings**. Each active stream shows its processing mode, sample rate and applied effects. **Copy** copies the current readings and device names. The capture count tracks microphone input, so it keeps increasing even when you turn an effect off.
 
+- **Speech probability**, **Current mix** and **Reduction** show how speech detection changes the RNNoise mix and the extra attenuation during pauses.
 - **Reference** shows the playback signal supplied to the echo canceller. During speaker playback, check the playback device and look for rising render and matched frame counts.
 - **Matched** shows how often a reference frame was available within the timing window. A high match rate alone does not tell you how much echo was removed. Silence can increase the missing count.
 - **APOProcess** shows mean and worst callback time in microseconds. The report also counts playback discontinuities, buffer overflows and underruns.

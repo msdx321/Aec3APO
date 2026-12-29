@@ -3,6 +3,7 @@
 #include <initguid.h>
 #include <mmdeviceapi.h>
 #include <functiondiscoverykeys_devpkey.h>
+#include <algorithm>
 
 #include "Activation.h"
 #include "AudioSettings.h"
@@ -41,7 +42,7 @@ HRESULT AudioSettings::Open()
     hr = AecSettings::Open(device, &m_effects);
     if (FAILED(hr)) return hr;
     AecSettings::Values defaults;
-    hr = AecSettings::Load(m_effects, defaults, m_values);
+    hr = AecSettings::Load(m_effects, defaults, m_values, &m_invalid);
     if (FAILED(hr) || !m_values.diagnostics) return hr;
 
     // Clear a diagnostic session left behind by an abnormal exit.
@@ -52,25 +53,37 @@ HRESULT AudioSettings::Open()
 
 HRESULT AudioSettings::Save(const AecSettings::Values &values)
 {
+    // Opening/closing the window or toggling diagnostics must not rewrite effects.
+    // Clear damaged overrides with the next actual edit, in the same commit.
+    const bool repair = m_invalid.any() && std::ranges::any_of(AecSettings::kSettings, [&](const auto &setting)
+    {
+        return setting.field != &AecSettings::Values::diagnostics &&
+               m_values.*setting.field != values.*setting.field;
+    });
     CComPtr<IPropertyStore> store;
     for (const auto &setting : AecSettings::kSettings)
     {
         const auto number = values.*setting.field;
-        if (m_values.*setting.field == number) continue;
+        const bool changed = m_values.*setting.field != number;
+        if (!changed && !(repair && m_invalid[setting.key.pid])) continue;
         if (!store)
         {
             HRESULT hr = m_effects->OpenUserPropertyStore(STGM_READWRITE, &store);
             if (FAILED(hr)) return hr;
         }
         Property value;
-        if (setting.field != &AecSettings::Values::diagnostics || number)
+        if (changed && (setting.field != &AecSettings::Values::diagnostics || number))
             InitPropVariantFromUInt32(static_cast<ULONG>(number), &value);
         const HRESULT hr = store->SetValue(setting.key, value);
         if (FAILED(hr)) return hr;
     }
     if (!store) return S_OK;
     const HRESULT hr = store->Commit();
-    if (SUCCEEDED(hr)) m_values = values;
+    if (SUCCEEDED(hr))
+    {
+        m_values = values;
+        if (repair) m_invalid.reset();
+    }
     return hr;
 }
 
@@ -90,7 +103,7 @@ HRESULT AudioSettings::RestoreDefaults()
     if (FAILED(hr)) return hr;
     user.Release();
     AecSettings::Values defaults, values;
-    hr = AecSettings::Load(m_effects, defaults, values);
+    hr = AecSettings::Load(m_effects, defaults, values, &m_invalid);
     if (SUCCEEDED(hr)) m_values = values;
     return hr;
 }

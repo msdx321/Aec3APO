@@ -204,9 +204,9 @@ private:
                                           UINT64 inputQpc);
     void CancelEcho(UINT64 captureQpc);
     bool PrepareRnnoiseInput(std::vector<float> &captureFrameScratch);
-    void RunRnnoiseFrame();
     void CopyRnnoiseOutputToCapture(std::vector<float> &captureFrameScratch);
-    void ProcessRnnoiseFrame(std::vector<float> &captureFrameScratch);
+    float ProcessRnnoiseFrame(std::vector<float> &captureFrameScratch);
+    float MixNoise(const AecSettings::Values &settings, float speechProbability);
 
     struct EffectMix
     {
@@ -221,12 +221,15 @@ private:
 
     CComPtr<IMMDevice> m_captureDevice;
     AecSettings::Values m_defaults;
-    std::atomic<AecSettings::Values> m_settings{};
+    AecSettings::AtomicValues m_settings;
     CComAutoCriticalSection m_effectsLock;
     CHandle m_effectsEvent;
     CHandle m_controllableEvent;
     EffectMix m_echoMix;
     EffectMix m_noiseMix;
+    bool m_speechActive = false;
+    int m_quietFrames = 0;
+    float m_pauseGain = 1.0f;
     AecDiagnostics m_stats;
     bool m_processing = false; // Guarded by m_effectsLock together with the diagnostics mapping.
     SampleFifo m_outputFifo;
