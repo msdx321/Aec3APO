@@ -9,9 +9,17 @@
 #include "../installer/EndpointBinding.h"
 #include "../installer/StreamEffects.h"
 
-#include <format>
-
 using EndpointFx::Property;
+
+static std::wstring DeviceName(IMMDevice *device, const std::wstring &fallback)
+{
+    CComPtr<IPropertyStore> properties;
+    Property name;
+    if (SUCCEEDED(device->OpenPropertyStore(STGM_READ, &properties)) &&
+        SUCCEEDED(properties->GetValue(PKEY_Device_FriendlyName, &name)) && name.vt == VT_LPWSTR)
+        return name.pwszVal;
+    return fallback;
+}
 
 HRESULT AudioSettings::Open()
 {
@@ -28,12 +36,7 @@ HRESULT AudioSettings::Open()
     EDataFlow flow;
     if (!endpoint || FAILED(endpoint->GetDataFlow(&flow)) || flow != eCapture) return E_INVALIDARG;
 
-    CComPtr<IPropertyStore> properties;
-    Property name;
-    if (SUCCEEDED(device->OpenPropertyStore(STGM_READ, &properties)) &&
-        SUCCEEDED(properties->GetValue(PKEY_Device_FriendlyName, &name)) && name.vt == VT_LPWSTR)
-        m_name = name.pwszVal;
-    else m_name = m_id;
+    m_name = DeviceName(device, m_id);
 
     hr = AecSettings::Open(device, &m_effects);
     if (FAILED(hr)) return hr;
@@ -92,29 +95,30 @@ HRESULT AudioSettings::RestoreDefaults()
     return hr;
 }
 
-std::wstring AudioSettings::StreamStatus() const
+std::wstring AudioSettings::StreamStatus()
 {
     std::wstring status;
     for (const auto &mode : StreamEffects::kModes)
     {
-        const auto *stats = StreamEffects::MapCounters(m_id.c_str(), mode.id);
-        if (!stats) continue;
-        if (stats->ready.load(std::memory_order_acquire))
+        const auto report = StreamEffects::ReadReport(m_id.c_str(), mode);
+        if (report.text.empty()) continue;
+        if (!status.empty()) status += L"\n\n";
+        status += report.text;
+        if (!report.renderId.empty())
         {
-            const auto frames = stats->captureFrames.load();
-            if (frames)
+            // Resolve each playback endpoint once, outside the audio process.
+            auto [entry, inserted] = m_playbackNames.try_emplace(report.renderId, report.renderId);
+            if (inserted)
             {
-                const auto applied = stats->applied.load(std::memory_order_relaxed);
-                const auto voice = applied.voiceEnhancer
-                    ? std::format(L"{:+.1f} dB / {} dBFS", applied.gainHalfDb * 0.5, applied.thresholdDb)
-                    : L"Off";
-                if (!status.empty()) status += L"\n";
-                status += std::format(L"{}    AEC {}%    RNNoise {}%    Voice {}    {} frames",
-                                      mode.name, applied.EchoPercent(), applied.NoisePercent(), voice, frames);
+                CComPtr<IMMDeviceEnumerator> enumerator;
+                CComPtr<IMMDevice> device;
+                if (SUCCEEDED(enumerator.CoCreateInstance(__uuidof(MMDeviceEnumerator))) &&
+                    SUCCEEDED(enumerator->GetDevice(report.renderId.c_str(), &device)))
+                    entry->second = DeviceName(device, report.renderId);
             }
+            status += L"\nPlayback device: " + entry->second;
         }
-        UnmapViewOfFile(stats);
     }
-    if (status.empty()) status = L"No active Aec3Apo stream detected.";
+    if (status.empty()) status = L"No active Aec3Apo stream. Start a call or recording with this microphone.";
     return status;
 }

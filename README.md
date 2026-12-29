@@ -68,7 +68,11 @@ Aec3Apo processes Default, Communications and Speech streams. Processed output i
 
 ## Check that it works
 
-While an app is using the microphone, turn on **Stream diagnostics** in **More settings**. Look for an active stream with the settings you chose and a rising frame count. The count tracks microphone input, so it keeps increasing even when you turn an effect off.
+While an app is using the microphone, turn on **Stream diagnostics** in **More settings**. Each active stream shows its processing mode, sample rate and applied effects. **Copy** copies the current readings and device names. The capture count tracks microphone input, so it keeps increasing even when you turn an effect off.
+
+- **Reference** shows the playback signal supplied to the echo canceller. During speaker playback, check the playback device and look for rising render and matched frame counts.
+- **Matched** shows how often a reference frame was available within the timing window. A high match rate alone does not tell you how much echo was removed. Silence can increase the missing count.
+- **APOProcess** shows mean and worst callback time in microseconds. The report also counts playback discontinuities, buffer overflows and underruns.
 
 Diagnostics are off by default. Closing the window or clearing the checkbox stops frame counting, callback timing and polling.
 
@@ -80,7 +84,7 @@ $fx = "$env:ProgramFiles\Aec3Apo\Package\AecEndpointFx.exe"
 & $fx diagnose
 ```
 
-`status --all` lists device IDs and bindings without opening a microphone. With diagnostics enabled and a stream active, run it twice during speaker playback and compare the `render frames` and `matched` counts. Both should increase. Zero reference packets during silence are normal.
+`status --all` lists device IDs and bindings without opening a microphone. Keep **Stream diagnostics** enabled and the settings window open to include the same stream readings in the command output.
 
 `diagnose` opens the default communications microphone for 1.5 seconds without saving samples. Pass a device ID after `diagnose` to check a different microphone.
 

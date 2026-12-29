@@ -3,6 +3,7 @@
 #include "MainWindow.g.cpp"
 #include "MainWindow.xaml.g.hpp"
 #include <winrt/Microsoft.UI.Interop.h>
+#include <winrt/Windows.ApplicationModel.DataTransfer.h>
 #include <chrono>
 #include <cmath>
 #include <format>
@@ -42,6 +43,21 @@ namespace winrt::Aec3ApoSettings::implementation
             m_edits.diagnostics = Diagnostics().IsChecked().Value();
             SaveChanges();
             UpdateDiagnostics();
+        });
+        CopyReportButton().Click([this](auto const &, auto const &)
+        {
+            using namespace Windows::ApplicationModel::DataTransfer;
+            try
+            {
+                DataPackage data;
+                data.SetText(DeviceName().Text() + L"\n" + StreamStatus().Text());
+                Clipboard::SetContent(data);
+                Clipboard::Flush();
+            }
+            catch (const hresult_error &error)
+            {
+                ReportError(L"Copying stream diagnostics", error.code());
+            }
         });
         ResetButton().Click([this](auto const &, auto const &) { ConfirmReset(); });
         CloseButton().Click([this](auto const &, auto const &) { Close(); });

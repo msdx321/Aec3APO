@@ -5,6 +5,9 @@
 #include <ks.h>
 #include <ksmedia.h>
 #include <cstdio>
+#include <format>
+#include <memory>
+#include <string>
 #include "../src/AecDiagnostics.h"
 
 namespace StreamEffects
@@ -54,17 +57,75 @@ namespace StreamEffects
         {L"Speech", AUDIO_SIGNALPROCESSINGMODE_SPEECH},
     };
 
-    inline const AecCounters *MapCounters(PCWSTR endpoint, REFGUID mode)
+    struct StreamReport
+    {
+        std::wstring text;
+        std::wstring renderId;
+    };
+
+    inline StreamReport ReadReport(PCWSTR endpoint, const Mode &mode)
     {
         wchar_t name[384];
-        if (wcslen(endpoint) >= 256) return nullptr;
-        AecMappingName(endpoint, mode, name);
+        if (wcslen(endpoint) >= 256) return {};
+        AecMappingName(endpoint, mode.id, name);
         HANDLE mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, name);
-        if (!mapping) return nullptr;
-        const auto *stats = static_cast<const AecCounters *>(
-            MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(AecCounters)));
+        if (!mapping) return {};
+        std::unique_ptr<const AecCounters, decltype(&UnmapViewOfFile)> stats(
+            static_cast<const AecCounters *>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(AecCounters))),
+            UnmapViewOfFile);
         CloseHandle(mapping);
-        return stats;
+        if (!stats || !stats->ready.load(std::memory_order_acquire)) return {};
+
+        StreamReport report;
+        const auto captures = stats->captureFrames.load();
+        report.text = std::format(L"{}    Capture: {} Hz, {} frames\n", mode.name, stats->captureRate, captures);
+        if (captures)
+        {
+            const auto applied = stats->applied.load();
+            const auto mix = [](bool enabled, int percent) -> std::wstring
+            {
+                return enabled ? std::format(L"{}%", percent) : L"Off";
+            };
+            const auto voice = applied.voiceEnhancer
+                ? std::format(L"{:+.1f} dB gain, {} dBFS threshold", applied.gainHalfDb * 0.5, applied.thresholdDb)
+                : L"Off";
+            report.text += std::format(L"AEC3: {}    RNNoise: {}    Voice: {}\n",
+                mix(applied.echoCancellation != 0, applied.echoMix),
+                mix(applied.noiseSuppression != 0, applied.noiseMix), voice);
+        }
+        else report.text += L"Waiting for the first capture frame.\n";
+
+        if (stats->hasReference)
+        {
+            report.renderId.assign(stats->renderId, wcsnlen_s(stats->renderId, ARRAYSIZE(stats->renderId)));
+            const auto inputs = stats->acceptCalls.load();
+            report.text += std::format(L"Reference: {} Hz, {} render frames, {} input calls\n",
+                stats->renderRate, stats->renderFrames.load(), inputs);
+            if (!inputs) report.text += L"No loopback packets yet. Check playback on the reference device.\n";
+            const auto matched = stats->matched.load();
+            const auto missing = stats->missing.load();
+            const auto outOfWindow = stats->outOfWindow.load();
+            // Matching happens before captureFrames advances. Use the lookup outcomes
+            // as the denominator so a poll between the two never reports over 100%.
+            const auto lookups = matched + missing + outOfWindow;
+            report.text += std::format(L"Matched: {} ({})    Missing: {}    Out of window: {}\n",
+                matched, lookups ? std::format(L"{:.1f}%", 100.0 * matched / lookups) : L"N/A", missing, outOfWindow);
+        }
+        else report.text += L"Reference: no playback input connected.\n";
+
+        report.text += std::format(L"Discontinuities: {}    Overflows: {}    Underruns: {}\n",
+            stats->discontinuities.load(), stats->overflows.load(), stats->underruns.load());
+        const auto callbacks = stats->callbacks.load();
+        if (callbacks)
+        {
+            LARGE_INTEGER frequency;
+            QueryPerformanceFrequency(&frequency);
+            const double us = 1.0e6 / static_cast<double>(frequency.QuadPart);
+            report.text += std::format(L"APOProcess: {} calls    Mean: {:.1f} us    Worst: {:.1f} us",
+                callbacks, us * stats->totalTicks.load() / callbacks, us * stats->worstTicks.load());
+        }
+        else report.text += L"Waiting for the first audio callback.";
+        return report;
     }
 
     inline bool PrintCounters(PCWSTR endpoint)
@@ -72,32 +133,11 @@ namespace StreamEffects
         bool found = false;
         for (const Mode &mode : kModes)
         {
-            const auto *stats = MapCounters(endpoint, mode.id);
-            if (!stats) continue;
-            if (stats->ready.load(std::memory_order_acquire))
-            {
-                found = true;
-                LARGE_INTEGER frequency;
-                QueryPerformanceFrequency(&frequency);
-                const double us = 1.0e6 / static_cast<double>(frequency.QuadPart);
-                const UINT64 captures = stats->captureFrames.load();
-                const UINT64 matches = stats->matched.load();
-                const UINT64 callbacks = stats->callbacks.load();
-                wprintf(L"  Aec3Apo %s, %d Hz capture, auxiliary input %s (%d Hz) %.255s\n",
-                        mode.name, stats->captureRate, stats->hasReference ? L"connected" : L"absent",
-                        stats->renderRate, stats->renderId);
-                wprintf(L"    AcceptInput %llu, render frames %llu, capture frames %llu, matched %llu (%.1f%%)\n"
-                        L"    missing %llu, out of window %llu, discontinuities %llu, overflows %llu, underruns %llu\n",
-                        stats->acceptCalls.load(), stats->renderFrames.load(), captures, matches,
-                        captures ? 100.0 * matches / captures : 0.0, stats->missing.load(),
-                        stats->outOfWindow.load(), stats->discontinuities.load(),
-                        stats->overflows.load(), stats->underruns.load());
-                wprintf(L"    APOProcess %llu calls, mean %.1f us, worst %.1f us\n", callbacks,
-                        callbacks ? us * stats->totalTicks.load() / callbacks : 0.0, us * stats->worstTicks.load());
-                if (stats->hasReference && !stats->acceptCalls.load())
-                    wprintf(L"    No loopback packets yet. Check playback on the reference device.\n");
-            }
-            UnmapViewOfFile(stats);
+            const auto report = ReadReport(endpoint, mode);
+            if (report.text.empty()) continue;
+            found = true;
+            wprintf(L"  Aec3Apo %s\n", report.text.c_str());
+            if (!report.renderId.empty()) wprintf(L"  Playback device: %s\n", report.renderId.c_str());
         }
         return found;
     }
@@ -132,7 +172,8 @@ namespace StreamEffects
             if (SUCCEEDED(hr))
             {
                 wprintf(L"  Windows reports AEC %s, noise suppression %s (all providers)\n",
-                        effects.aec ? L"on" : L"off", effects.noiseSuppression ? L"on" : L"off");
+                        !effects.hasAec ? L"not reported" : effects.aec ? L"on" : L"off",
+                        !effects.hasNoiseSuppression ? L"not reported" : effects.noiseSuppression ? L"on" : L"off");
             }
             CComHeapPtr<wchar_t> id;
             if (FAILED(device->GetId(&id)) || !PrintCounters(id))
